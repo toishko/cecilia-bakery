@@ -3,13 +3,14 @@
 //  Network-first + Offline Fallback + Push Notifications
 // ═══════════════════════════════════
 
-const CACHE_VERSION = 'v91';                      // bump on each release
+const CACHE_VERSION = 'v92';                      // bump on each release
 const CACHE_NAME = `cecilia-cache-${CACHE_VERSION}`;
 const OFFLINE_URL = '/offline.html';
 
 // ── WHAT GETS SAVED: the site's own files and the libraries and fonts it loads ──
 // Everything else goes straight to the network and is never saved: sign-in (Clerk, Google), the
-// database on any address (matched by path), Toisko's systems and the site's own live answers.
+// database on any address (matched by path), Toisko's systems, the site's own live answers and the visit
+// counter's /ingest (it goes on to PostHog).
 // Saved sign-in replies were handed back when the connection dropped, so sign-in could stall.
 const LIBRARY_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net', 'unpkg.com'];
 const DATABASE_PATH = /^\/(rest|auth|storage|realtime|functions|graphql)\/v1\//;
@@ -17,7 +18,7 @@ const DATABASE_PATH = /^\/(rest|auth|storage|realtime|functions|graphql)\/v1\//;
 function keepsCopy(url) {
   if (DATABASE_PATH.test(url.pathname)) return false;
   if (url.origin === self.location.origin) {
-    return !url.pathname.startsWith('/api/') && url.pathname !== '/version.json';
+    return !url.pathname.startsWith('/api/') && !url.pathname.startsWith('/ingest/') && url.pathname !== '/version.json';
   }
   return LIBRARY_HOSTS.includes(url.hostname);
 }

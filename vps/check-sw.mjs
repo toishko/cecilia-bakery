@@ -95,6 +95,10 @@ const alone = [
   [`${SITE}/api/place-order`, "the site's own live answers (/api/)"],
   [`${SITE}/version.json`, "the site's version stamp"],
   ['https://systems.toisko.com/widget.js', "Toisko's systems"],
+  [`${SITE}/ingest/static/recorder.js?v=1.438.3`, "the visit counter's files (/ingest/static)"],
+  [`${SITE}/ingest/array/phc_w3bXfrepJ8vAosYGsyinmjd6tFVwEk2fqzRQKCNAHwe8/config.js`, "the visit counter's settings (/ingest/array)"],
+  [`${SITE}/ingest/flags/?v=2&config=true`, "the visit counter's answers (/ingest)"],
+  ['https://us.i.posthog.com/e/', 'PostHog itself'],
 ];
 for (const [url, what] of alone) {
   const r = await through(sw, url);
@@ -102,6 +106,8 @@ for (const [url, what] of alone) {
 }
 const post = await through(sw, `${SITE}/menu`, { method: 'POST' });
 check('left alone: anything but GET', !post.answered);
+const sent = await through(sw, `${SITE}/ingest/e/?ip=0&ver=1.438.3`, { method: 'POST' });
+check('left alone: events sent to /ingest', !sent.answered);
 
 // Starting a new version: old saved copies go, this version's (with the offline page) stays
 const fresh = load();

@@ -756,8 +756,8 @@
 
       <!-- User Header -->
       <div class="account-header" id="account-header">
-        <div class="account-avatar" id="account-avatar">?</div>
-        <div class="account-user-info">
+        <div class="account-avatar ph-no-capture" id="account-avatar">?</div>
+        <div class="account-user-info ph-no-capture">
           <div class="account-greeting" id="account-greeting">Hi!</div>
           <div class="account-email" id="account-email">—</div>
         </div>
@@ -1218,6 +1218,18 @@
       }
     }
 
+    // A sign-up lands here signed in: an account made in the last 10 minutes counts once on this device
+    // (the visit counter is told only that one was made, never whose)
+    function countNewAccount(user) {
+      const made = user.createdAt ? new Date(user.createdAt).getTime() : 0;
+      if (!made || Date.now() - made > 10 * 60 * 1000) return;
+      try {
+        if (localStorage.getItem('cb-account-counted') === String(made)) return;
+        localStorage.setItem('cb-account-counted', String(made));
+      } catch (e) {}
+      window.bakeryTrack?.('account_created');
+    }
+
     /* ════════════════════════════════════════
        CLERK INIT
        ════════════════════════════════════════ */
@@ -1234,6 +1246,7 @@
             showState('account');
             populateUserInfo(user);
             loadAccountData(user.id);
+            countNewAccount(user);
           }
         } else {
           console.warn('Clerk not available');
@@ -1320,5 +1333,6 @@
     }
     initUpdateBanner();
   </script>
+  <script type="module" src="/src/analytics.js"></script>
 </body>
 </html>

@@ -280,6 +280,36 @@
     }
     .terms-service-link:hover { opacity: .7; }
 
+    /* ── The other language (the site's EN / ES choice) ── */
+    .lang-link {
+      border: none; background: none; padding: 6px 0; cursor: pointer;
+      font: inherit; color: var(--red); text-decoration: underline; text-underline-offset: 3px;
+    }
+    .lang-link:hover { opacity: .7; }
+
+    /* ── "Don't count my visits" switch (src/analytics.js sets it) ── */
+    .count-switch {
+      position: relative; display: inline-flex; align-items: center; gap: 12px;
+      min-height: 44px; margin: 4px 0; cursor: pointer;
+      font-size: .9rem; font-weight: 500; color: var(--tx);
+    }
+    .count-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+    .count-switch-track {
+      position: relative; flex-shrink: 0; width: 44px; height: 26px; border-radius: 13px;
+      background: var(--bg-surface); border: 1px solid var(--bd);
+      transition: background .2s, border-color .2s;
+    }
+    .count-switch-track::after {
+      content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+      background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .2s;
+    }
+    .count-switch input:checked + .count-switch-track { background: var(--red); border-color: var(--red); }
+    .count-switch input:checked + .count-switch-track::after { transform: translateX(18px); }
+    .count-switch input:focus-visible + .count-switch-track { outline: 2px solid var(--red); outline-offset: 2px; }
+    .count-switch input:disabled + .count-switch-track { opacity: .6; }
+    .count-switch:has(input:disabled) { cursor: default; }
+    .terms-section .count-switch-state { font-size: .85rem; color: var(--tx-faint); }
+
     /* ── Divider ── */
     .terms-divider {
       width: 40px; height: 2px; background: var(--red); opacity: .2;
@@ -327,7 +357,7 @@
     <div class="nav-right-group">
       <a href="/menu" class="nav-back">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
-        Back to Menu
+        <span data-en="Back to Menu" data-es="Ver el menú">Back to Menu</span>
       </a>
       <button class="theme-btn" onclick="toggleTheme()" aria-label="Toggle theme" style="border:none;background:transparent;cursor:pointer;color:var(--lang-text);display:inline-flex;align-items:center;justify-content:center;padding:4px;transition:color .2s;">
         <svg id="theme-icon-sun" class="hidden" style="display:none" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
@@ -337,11 +367,14 @@
   </nav>
 
   <!-- ═══ MAIN CONTENT ═══ -->
+  <!-- English and Spanish (the site's language choice, localStorage "lang"). The visit-counting words were approved
+       in Rivo's Site analytics plan (privacy-words.md); OWNER-EMAIL-NEEDED marks the owner's email, still to come. -->
   <div class="terms-container">
 
+   <div data-lang="en">
     <div class="terms-eyebrow">Privacy</div>
     <h1 class="terms-page-title">Privacy <em>Policy</em></h1>
-    <p class="terms-updated">Last Updated: March 2026</p>
+    <p class="terms-updated">Last Updated: October 2026 · <button class="lang-link" type="button" onclick="toggleLang()" lang="es">Leer en español</button></p>
 
     <p class="terms-intro">
       At Cecilia Bakery, your privacy matters to us. This policy explains what information we collect when
@@ -359,7 +392,7 @@
         <li><strong>Order information</strong> — the items you order, order total, pickup date and time, and any special notes you include</li>
         <li><strong>Payment information</strong> — processed securely by Clover. We <strong>never see or store</strong> your raw credit or debit card numbers. All card data is tokenized by Clover before reaching us.</li>
         <li><strong>Account information</strong> — if you sign in with Google or email via Clerk, we receive your name, email, and profile photo</li>
-        <li><strong>Basic usage data</strong> — general information about how you interact with our website to help us improve the experience</li>
+        <li><strong>Visit data</strong> — the pages you open, what you tap, how far you scroll and how long you stay, the website or link that brought you here, your device and browser, and your rough location (city). See <em>Cookies &amp; Tracking</em> below.</li>
       </ul>
     </div>
 
@@ -374,7 +407,7 @@
         <li>To process and fulfill your orders</li>
         <li>To send you order confirmations and status updates</li>
         <li>To manage your account and provide customer support</li>
-        <li>To improve our website, menu, and overall service</li>
+        <li>To see where our website is hard to use, so we can make ordering easier, and to improve our menu and service</li>
       </ul>
       <p><strong>What we don't do:</strong></p>
       <ul>
@@ -410,6 +443,7 @@
         <li><strong>Clover</strong> — payment processing<br><a href="https://www.clover.com/privacy-policy" target="_blank" rel="noopener" class="terms-service-link">clover.com/privacy-policy ↗</a></li>
         <li><strong>Clerk</strong> — authentication and sign-in<br><a href="https://clerk.com/legal/privacy" target="_blank" rel="noopener" class="terms-service-link">clerk.com/legal/privacy ↗</a></li>
         <li><strong>Supabase</strong> — secure data storage<br><a href="https://supabase.com/privacy" target="_blank" rel="noopener" class="terms-service-link">supabase.com/privacy ↗</a></li>
+        <li><strong>PostHog</strong> — counting visits and seeing how our website is used<br><a href="https://posthog.com/privacy" target="_blank" rel="noopener" class="terms-service-link">posthog.com/privacy ↗</a></li>
       </ul>
       <p>We only share the minimum data necessary with each provider to deliver our service to you.</p>
     </div>
@@ -426,22 +460,30 @@
         <li><strong>Request deletion</strong> — ask us to delete your account and all associated personal data</li>
         <li><strong>Request correction</strong> — ask us to update or correct any inaccurate information</li>
       </ul>
-      <p>To make any of these requests, please contact us through our website. We will respond to all requests within <strong>30 days</strong>.</p>
+      <p>To make any of these requests, email us at <a href="mailto:OWNER-EMAIL-NEEDED" class="terms-service-link">OWNER-EMAIL-NEEDED</a> or contact us through our website. We will respond to all requests within <strong>30 days</strong>.</p>
     </div>
 
     <div class="terms-divider"></div>
 
     <!-- ── 6. Cookies & Tracking ── -->
-    <div class="terms-section">
+    <div class="terms-section" id="cookies">
       <div class="terms-section-number">Section 06</div>
-      <h2 class="terms-section-title">Cookies & Tracking</h2>
-      <p>We believe in minimal data collection. Here's our approach to cookies and tracking:</p>
+      <h2 class="terms-section-title">Cookies &amp; Tracking</h2>
+      <p>We keep tracking simple and honest:</p>
       <ul>
-        <li>We use only the <strong>minimal cookies required</strong> for authentication and session management (keeping you signed in)</li>
-        <li>We do <strong>not</strong> use advertising cookies or tracking pixels</li>
-        <li>We do <strong>not</strong> use Google Analytics or similar third-party analytics tools</li>
-        <li>We do <strong>not</strong> track you across other websites</li>
+        <li>We use the cookies needed to keep you signed in, and one more for counting visits (below).</li>
+        <li>We use <strong>PostHog</strong> to count visits and see where people get stuck, so we can make ordering easier. It notes the pages you open, what you tap and how far you scroll, and it may record how a visit went (the page, scrolls and taps). Anything you type into a field is hidden in those recordings, and so are names, phone numbers, emails and addresses shown on the page. It keeps a random identifier on your device so a return visit counts once. Your IP address isn't kept.</li>
+        <li>We do not use advertising cookies or tracking pixels, and we never sell or share this data for advertising.</li>
+        <li>We do not track you across other websites, and no one else collects information about you through our website across other websites.</li>
+        <li><strong>To say no:</strong> if your browser sends "Do Not Track" or "Global Privacy Control", none of this runs. Or tap <strong>Don't count my visits</strong> below; your phone remembers it.</li>
       </ul>
+      <label class="count-switch ph-no-capture">
+        <input type="checkbox" role="switch" data-count-switch>
+        <span class="count-switch-track" aria-hidden="true"></span>
+        <span class="count-switch-label">Don't count my visits</span>
+      </label>
+      <p class="count-switch-state" data-count-state="off" hidden>Your visits aren't counted on this device.</p>
+      <p class="count-switch-state" data-count-state="signal" hidden>Your browser already says no, so nothing is counted.</p>
     </div>
 
     <div class="terms-divider"></div>
@@ -461,6 +503,7 @@
       <div class="terms-section-number">Section 08</div>
       <h2 class="terms-section-title">Contact Us</h2>
       <p>If you have any questions or concerns about this privacy policy or how we handle your data, we'd love to hear from you. Please reach out through our website.</p>
+      <p>If this policy changes, we update it on this page and change the date at the top.</p>
       <p>You can also visit us in person at:</p>
       <div class="terms-address">📍 6101 Park Ave, West New York, NJ</div>
     </div>
@@ -469,6 +512,143 @@
       <p>&copy; 2026 Cecilia Bakery. All rights reserved.</p>
       <p><a href="/terms">Terms &amp; Conditions</a> · <a href="/refunds">Refund Policy</a> · <a href="/menu">Browse Our Menu</a></p>
     </div>
+   </div>
+
+   <!-- Spanish: the visit-counting parts as approved; the rest is Rivo's Spanish, for the owner's read -->
+   <div data-lang="es" lang="es" hidden>
+    <div class="terms-eyebrow">Privacidad</div>
+    <h1 class="terms-page-title">Política de <em>Privacidad</em></h1>
+    <p class="terms-updated">Última actualización: octubre de 2026 · <button class="lang-link" type="button" onclick="toggleLang()" lang="en">Read in English</button></p>
+
+    <p class="terms-intro">
+      En Cecilia Bakery, tu privacidad nos importa. Esta política explica qué información recogemos cuando
+      usas nuestra página y haces un pedido, cómo la usamos y cómo la mantenemos segura. Creemos en la transparencia
+      y en mantener las cosas simples.
+    </p>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 01</div>
+      <h2 class="terms-section-title">Información que recogemos</h2>
+      <p>Cuando haces un pedido o creas una cuenta, podemos recoger la siguiente información:</p>
+      <ul>
+        <li><strong>Datos personales</strong> — tu nombre, correo electrónico y número de teléfono</li>
+        <li><strong>Información del pedido</strong> — los productos que pides, el total del pedido, la fecha y hora de recogida, y cualquier nota especial que incluyas</li>
+        <li><strong>Información de pago</strong> — procesada de forma segura por Clover. <strong>Nunca vemos ni guardamos</strong> los números de tu tarjeta de crédito o débito. Clover convierte los datos de la tarjeta en un código antes de que nos lleguen.</li>
+        <li><strong>Información de la cuenta</strong> — si inicias sesión con Google o con tu correo a través de Clerk, recibimos tu nombre, tu correo y tu foto de perfil</li>
+        <li><strong>Datos de visita</strong> — las páginas que abres, lo que tocas, hasta dónde bajas y cuánto tiempo te quedas, la página o el enlace que te trajo, tu dispositivo y navegador, y tu ubicación aproximada (ciudad). Mira <em>Cookies y seguimiento</em> más abajo.</li>
+      </ul>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 02</div>
+      <h2 class="terms-section-title">Cómo usamos tu información</h2>
+      <p>Usamos la información que recogemos con estos fines:</p>
+      <ul>
+        <li>Para procesar y preparar tus pedidos</li>
+        <li>Para enviarte la confirmación y las novedades de tus pedidos</li>
+        <li>Para manejar tu cuenta y darte atención al cliente</li>
+        <li>Para ver dónde nuestra página es difícil de usar, hacer más fácil el pedido y mejorar nuestro menú y servicio</li>
+      </ul>
+      <p><strong>Lo que no hacemos:</strong></p>
+      <ul>
+        <li><strong>No</strong> usamos tus datos personales para publicidad</li>
+        <li><strong>No</strong> vendemos, alquilamos ni compartimos tus datos con terceros para marketing</li>
+        <li>Nunca te enviaremos correo no deseado: solo te contactamos sobre tus pedidos</li>
+      </ul>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 03</div>
+      <h2 class="terms-section-title">Cómo guardamos tus datos</h2>
+      <p>Nos tomamos en serio la seguridad de tus datos y usamos servicios reconocidos para protegerlos:</p>
+      <ul>
+        <li><strong>Los datos de pedidos y de cuentas</strong> se guardan de forma segura con Supabase, que protege la base de datos con cifrado, tanto guardada como en tránsito</li>
+        <li><strong>Los datos de pago</strong> los maneja por completo el sistema de pago de Clover, que cumple con la norma PCI: los datos de tu tarjeta nunca pasan por nuestros servidores</li>
+        <li><strong>El inicio de sesión</strong> lo maneja Clerk, con prácticas de seguridad estándar como sesiones cifradas y un manejo seguro de los códigos de acceso</li>
+      </ul>
+      <p>Guardamos los datos de tus pedidos por motivos del negocio y de contabilidad. Puedes pedir que los borremos en cualquier momento (mira Tus derechos más abajo).</p>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 04</div>
+      <h2 class="terms-section-title">Servicios de terceros</h2>
+      <p>Usamos proveedores de confianza para darte una experiencia segura y fiable. Cada uno tiene su propia política de privacidad sobre cómo maneja los datos:</p>
+      <ul>
+        <li><strong>Clover</strong> — procesamiento de pagos<br><a href="https://www.clover.com/privacy-policy" target="_blank" rel="noopener" class="terms-service-link">clover.com/privacy-policy ↗</a></li>
+        <li><strong>Clerk</strong> — inicio de sesión<br><a href="https://clerk.com/legal/privacy" target="_blank" rel="noopener" class="terms-service-link">clerk.com/legal/privacy ↗</a></li>
+        <li><strong>Supabase</strong> — almacenamiento seguro de datos<br><a href="https://supabase.com/privacy" target="_blank" rel="noopener" class="terms-service-link">supabase.com/privacy ↗</a></li>
+        <li><strong>PostHog</strong> — para contar visitas y ver cómo se usa nuestra página<br><a href="https://posthog.com/privacy" target="_blank" rel="noopener" class="terms-service-link">posthog.com/privacy ↗</a></li>
+      </ul>
+      <p>Solo compartimos con cada proveedor los datos mínimos necesarios para darte nuestro servicio.</p>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 05</div>
+      <h2 class="terms-section-title">Tus derechos</h2>
+      <p>Tienes derecho a entender y controlar cómo se usan tus datos. En concreto, puedes:</p>
+      <ul>
+        <li><strong>Pedir acceso</strong> — pedirnos en cualquier momento una copia de los datos personales que tenemos sobre ti</li>
+        <li><strong>Pedir que se borren</strong> — pedirnos que borremos tu cuenta y todos los datos personales que van con ella</li>
+        <li><strong>Pedir una corrección</strong> — pedirnos que actualicemos o corrijamos cualquier dato que no esté bien</li>
+      </ul>
+      <p>Para hacer cualquiera de estas solicitudes, escríbenos a <a href="mailto:OWNER-EMAIL-NEEDED" class="terms-service-link">OWNER-EMAIL-NEEDED</a> o contáctanos a través de nuestra página. Respondemos a todas las solicitudes en un plazo de <strong>30 días</strong>.</p>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section" id="cookies-es">
+      <div class="terms-section-number">Sección 06</div>
+      <h2 class="terms-section-title">Cookies y seguimiento</h2>
+      <p>Lo mantenemos simple y claro:</p>
+      <ul>
+        <li>Usamos las cookies necesarias para mantener tu sesión abierta, y una más para contar visitas (abajo).</li>
+        <li>Usamos <strong>PostHog</strong> para contar visitas y ver dónde la gente se traba, para hacer más fácil el pedido. Anota las páginas que abres, lo que tocas y hasta dónde bajas, y puede grabar cómo fue la visita (la página, el desplazamiento y los toques). Todo lo que escribes en un campo queda oculto en esas grabaciones, igual que los nombres, teléfonos, correos y direcciones que se ven en la página. Guarda un identificador al azar en tu dispositivo para que una visita repetida cuente una sola vez. No guardamos tu dirección IP.</li>
+        <li>No usamos cookies de publicidad ni píxeles de seguimiento, y nunca vendemos ni compartimos estos datos para publicidad.</li>
+        <li>No te seguimos en otras páginas, y nadie más recoge datos tuyos a través de nuestra página para seguirte en otras.</li>
+        <li><strong>Para decir que no:</strong> si tu navegador envía "Do Not Track" (No rastrear) o "Global Privacy Control", nada de esto funciona. O toca <strong>No contar mis visitas</strong> abajo; tu teléfono lo recuerda.</li>
+      </ul>
+      <label class="count-switch ph-no-capture">
+        <input type="checkbox" role="switch" data-count-switch>
+        <span class="count-switch-track" aria-hidden="true"></span>
+        <span class="count-switch-label">No contar mis visitas</span>
+      </label>
+      <p class="count-switch-state" data-count-state="off" hidden>Tus visitas no se cuentan en este dispositivo.</p>
+      <p class="count-switch-state" data-count-state="signal" hidden>Tu navegador ya dice que no, así que no se cuenta nada.</p>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 07</div>
+      <h2 class="terms-section-title">Privacidad de los niños</h2>
+      <p>Nuestra página y nuestro servicio de pedidos no están dirigidos a niños menores de 13 años. No recogemos a sabiendas información personal de niños menores de 13 años.</p>
+      <p>Si crees que hemos recogido sin querer información de un niño menor de 13 años, contáctanos de inmediato y la borraremos.</p>
+    </div>
+
+    <div class="terms-divider"></div>
+
+    <div class="terms-section">
+      <div class="terms-section-number">Sección 08</div>
+      <h2 class="terms-section-title">Contáctanos</h2>
+      <p>Si tienes preguntas o dudas sobre esta política de privacidad o sobre cómo manejamos tus datos, nos encantará escucharte. Contáctanos a través de nuestra página.</p>
+      <p>Si esta política cambia, la actualizamos en esta página y cambiamos la fecha de arriba.</p>
+      <p>También puedes visitarnos en persona en:</p>
+      <div class="terms-address">📍 6101 Park Ave, West New York, NJ</div>
+    </div>
+
+    <div class="terms-footer">
+      <p>&copy; 2026 Cecilia Bakery. Todos los derechos reservados.</p>
+      <p><a href="/terms">Términos y condiciones</a> · <a href="/refunds">Política de reembolsos</a> · <a href="/menu">Ver nuestro menú</a></p>
+    </div>
+   </div>
 
   </div>
 
@@ -500,10 +680,35 @@
       applyTheme(saved || 'light');
     })();
 
+    /* ════════════════════════════════════════
+       LANGUAGE — the site's choice (localStorage "lang", as on the menu)
+       ════════════════════════════════════════ */
+    const TITLES = { en: 'Privacy Policy — Cecilia Bakery', es: 'Política de privacidad — Cecilia Bakery' };
+
+    function applyLang(l) {
+      document.documentElement.lang = l;
+      document.title = TITLES[l];
+      document.querySelectorAll('[data-lang]').forEach(function (el) { el.hidden = el.dataset.lang !== l; });
+      document.querySelectorAll('[data-en]').forEach(function (el) { el.textContent = el.getAttribute('data-' + l); });
+    }
+
+    function toggleLang() {
+      var l = document.documentElement.lang === 'es' ? 'en' : 'es';
+      try { localStorage.setItem('lang', l); } catch (e) {}
+      applyLang(l);
+    }
+
+    (function () {
+      var saved;
+      try { saved = localStorage.getItem('lang'); } catch (e) {}
+      applyLang(saved === 'es' ? 'es' : 'en');
+    })();
+
     window.addEventListener('scroll', function () {
       var nav = document.getElementById('main-nav');
       if (nav) nav.classList.toggle('scrolled', window.scrollY > 20);
     });
   </script>
+  <script type="module" src="/src/analytics.js"></script>
 </body>
 </html>

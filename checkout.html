@@ -683,7 +683,7 @@
       <h1 class="checkout-page-title">Complete Your <em>Order</em></h1>
 
       <!-- User info bar -->
-      <div class="user-bar" id="user-bar">
+      <div class="user-bar ph-no-capture" id="user-bar">
         <div class="user-avatar" id="user-avatar">?</div>
         <div class="user-info">
           <div class="user-name" id="user-display-name">—</div>
@@ -890,6 +890,14 @@
       return sum + (parseFloat(item.price || 0) * (item.qty || 1));
     }, 0);
 
+    // What the visit counter is told about the order: the cart's size and value, never who is ordering
+    const cartFigures = () => ({
+      items: cart.length,
+      quantity: cart.reduce((n, item) => n + (item.qty || 1), 0),
+      value: Math.round(cartTotal * 100) / 100,
+    });
+    const orderFailed = (reason) => window.bakeryTrack?.('order_failed', { ...cartFigures(), reason }, { send_instantly: true });
+
     /* ════════════════════════════════════════
        STATE MANAGEMENT
        ════════════════════════════════════════ */
@@ -1067,6 +1075,7 @@
       }
       if (!cloverTokenizer) {
         if (errorEl) errorEl.textContent = 'Payment form not ready. Please refresh and try again.';
+        orderFailed('payment form not ready');
         return;
       }
 
@@ -1085,6 +1094,7 @@
             showState('checkout');
             if (btn) btn.disabled = false;
             if (errorEl) errorEl.textContent = cardErrors[0] || 'Please check your card details.';
+            orderFailed('card details');
             return;
           }
         }
@@ -1095,6 +1105,7 @@
           showState('checkout');
           if (btn) btn.disabled = false;
           if (errorEl) errorEl.textContent = 'Could not process your card. Please try again.';
+          orderFailed('card not processed');
           return;
         }
 
@@ -1152,6 +1163,8 @@
           localStorage.removeItem('cecilia_cart');
           sessionStorage.removeItem('cecilia_cart');
 
+          window.bakeryTrack?.('order_placed', cartFigures(), { send_instantly: true });
+
           // Redirect to confirmation (fallback to menu with success param)
           const orderId = result.order_id || '';
           window.location.href = `/order-confirmation?id=${orderId}`;
@@ -1162,10 +1175,13 @@
           if (errorEl) {
             errorEl.textContent = result.message || 'Payment failed. Please try again.';
           }
+          orderFailed('payment refused');
         }
 
       } catch (err) {
         console.error('Order error:', err);
+        orderFailed(err.message?.startsWith('Server error') ? err.message.toLowerCase()
+          : /fetch|network/i.test(err.message || '') ? 'connection' : 'other');
         showState('checkout');
         if (btn) btn.disabled = false;
         if (errorEl) {
@@ -1222,6 +1238,7 @@
 
       // Render the order summary
       renderOrderSummary();
+      window.bakeryTrack?.('checkout_opened', cartFigures());
       initPickupDate();
 
       // Wait for Clerk
@@ -1233,6 +1250,7 @@
 
           if (!user) {
             showState('signin');
+            window.bakeryTrack?.('checkout_sign_in_asked', cartFigures());
           } else {
             showState('checkout');
             populateUserInfo(user);
@@ -1342,5 +1360,6 @@
     }
     initUpdateBanner();
   </script>
+  <script type="module" src="/src/analytics.js"></script>
 </body>
 </html>

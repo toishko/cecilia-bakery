@@ -3927,6 +3927,8 @@
     ]
   }
   </script>
+  <script type="module" crossorigin src="/assets/modulepreload-polyfill-B5Qt9EMX.js"></script>
+  <script type="module" crossorigin src="/assets/analytics-C1KIa9km.js"></script>
 </head>
 
 <body>
@@ -5061,6 +5063,7 @@
 
     let _cartScrollY = 0;
     function openCart() {
+      window.bakeryTrack?.('cart_opened', { items: cart.length, quantity: cartTotal() });
       document.getElementById('cart-overlay').classList.add('open');
       document.getElementById('cart-drawer').classList.add('open');
       // iOS-safe scroll lock: position:fixed + save scroll
@@ -5177,6 +5180,7 @@
 
     function openATC(name, tag) {
       atcProduct = { name, tag };
+      window.bakeryTrack?.('product_opened', { product: name });
       atcSize = null;
       atcSizeDisplay = null;
       atcQty = 1;
@@ -5473,6 +5477,7 @@
         price: unitPrice,
       });
       saveCart();
+      window.bakeryTrack?.('added_to_order', { product: prod.en.name, size: atcSize, qty: atcQty, price: parseFloat(unitPrice) || null });
       updateBadge();
       closeATC();
       const toastName = lang === 'es' ? (prod.es.name || prod.en.name) : prod.en.name;

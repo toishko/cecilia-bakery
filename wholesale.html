@@ -655,6 +655,7 @@
         // ── Handle duplicate submissions ──
         if (result.duplicate) {
           const status = result.status;
+          window.bakeryTrack?.('wholesale_apply_failed', { reason: `already on file (${status || 'unknown'})` });
           if (status === 'pending') {
             showAlert(
               lang === 'es'
@@ -691,6 +692,7 @@
 
         // ── Handle errors ──
         if (!result.success) {
+          window.bakeryTrack?.('wholesale_apply_failed', { reason: 'refused' });
           showAlert(
             lang === 'es'
               ? 'Hubo un error al enviar su solicitud. Inténtelo de nuevo.'
@@ -703,12 +705,14 @@
         }
 
         // ── Success ──
+        window.bakeryTrack?.('wholesale_applied', { business_type: payload.business_type || null });
         document.getElementById('form-section').style.display = 'none';
         document.getElementById('confirmation-panel').style.display = 'block';
         document.querySelector('.hero-section').style.display = 'none';
 
       } catch (err) {
         console.error('Submit error:', err);
+        window.bakeryTrack?.('wholesale_apply_failed', { reason: 'connection' });
         showAlert(
           lang === 'es'
             ? 'Error de conexión. Inténtelo de nuevo.'
@@ -734,5 +738,6 @@
     applyTheme();
     applyLang();
   </script>
+  <script type="module" src="/src/analytics.js"></script>
 </body>
 </html>
