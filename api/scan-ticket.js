@@ -5,7 +5,7 @@
 import sharp from 'sharp';
 import { logAiUsage, extractOpenAiTokens, extractGeminiTokens, calculateAiCost } from './lib/ai-logger.js';
 import crypto from 'node:crypto';
-import { callerRole } from './lib/who.js';
+import { callerRole as askCallerRole } from './lib/who.js';
 
 // The image's type from its first bytes (JPEG, PNG, WebP, HEIC/HEIF), or null when it isn't one of those.
 export function imageTypeOf(b) {
@@ -199,7 +199,7 @@ export default async function handler(req, res) {
     if (!ok) return res.status(401).json({ success: false, message: 'Sign in first' });
   } else {
     try {
-      const who = await callerRole(req);
+      const who = await askCallerRole(req);
       if (!['admin', 'staff', 'driver'].includes(who.role)) {
         return res.status(401).json({ success: false, message: 'Sign in first' });
       }
