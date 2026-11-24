@@ -28,7 +28,8 @@
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
 
   <!-- Supabase -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.101.0"></script>
+  <script src="/db-who.js"></script>
   <script>
     (function () {
       const SUPABASE_URL = 'https://db.ceciliabakery.com';
@@ -37,72 +38,14 @@
       window.__SUPABASE_KEY = SUPABASE_KEY;
     })();
 
-    // Authenticated Supabase client using Clerk JWT with token promise caching
+    // The database client sends the staff member's own Clerk token on every request and live update (R3.2): a fresh
+    // one each time, never the public key in its place. Signed out, a request fails instead of quietly asking as nobody.
     let _cachedSupabaseClient = null;
-    let _cachedToken = null;
-    let _cachedTokenExpiry = 0;
-    let _tokenPromise = null;
-
     async function getSupabaseClient() {
-      if (!window.supabase) return null;
-      
-      const now = Date.now();
-      if (_cachedSupabaseClient && _cachedToken && now < _cachedTokenExpiry - 30000) {
-        return _cachedSupabaseClient;
+      if (!_cachedSupabaseClient && window.bakeryDb) {
+        _cachedSupabaseClient = window.bakeryDb.clerkClient(window.__SUPABASE_URL, window.__SUPABASE_KEY);
       }
-
-      if (_tokenPromise) {
-        return _tokenPromise;
-      }
-
-      _tokenPromise = (async () => {
-        try {
-          const token = await window.Clerk?.session?.getToken({ template: 'supabase' });
-          if (token) {
-            try {
-              const payload = JSON.parse(atob(token.split('.')[1]));
-              _cachedTokenExpiry = (payload.exp * 1000) || (Date.now() + 60000);
-            } catch (jwtErr) {
-              _cachedTokenExpiry = Date.now() + 60000;
-            }
-
-            if (token !== _cachedToken) {
-              _cachedToken = token;
-              _cachedSupabaseClient = window.supabase.createClient(window.__SUPABASE_URL, window.__SUPABASE_KEY, {
-                global: {
-                  headers: {
-                    Authorization: `Bearer ${token}`
-                  }
-                },
-                auth: {
-                  persistSession: false,
-                  autoRefreshToken: false,
-                  detectSessionInUrl: false
-                }
-              });
-            }
-            return _cachedSupabaseClient;
-          }
-        } catch (e) {
-          console.warn('Clerk token fetch failed:', e);
-        } finally {
-          _tokenPromise = null;
-        }
-
-        // Fallback: unauthenticated client
-        if (!_cachedSupabaseClient) {
-          _cachedSupabaseClient = window.supabase.createClient(window.__SUPABASE_URL, window.__SUPABASE_KEY, {
-            auth: {
-              persistSession: false,
-              autoRefreshToken: false,
-              detectSessionInUrl: false
-            }
-          });
-        }
-        return _cachedSupabaseClient;
-      })();
-
-      return _tokenPromise;
+      return _cachedSupabaseClient;
     }
   </script>
 
@@ -2788,6 +2731,11 @@
         if (cachedRaw) {
           const parsed = JSON.parse(cachedRaw);
           if (Array.isArray(parsed)) {
+            // Older versions kept drivers' codes on the phone; only ids and names are kept now (R3.2)
+            if (parsed.some(d => d && 'code' in d)) {
+              parsed.forEach(d => { if (d) delete d.code; });
+              localStorage.setItem('cecilia_staff_drivers_cache', JSON.stringify(parsed));
+            }
             _cachedDriversList = parsed;
             parsed.forEach(d => {
               cachedDrivers[d.id] = d.name;
@@ -2801,7 +2749,7 @@
       try {
         const sb = await getSupabaseClient();
         if (!sb) return;
-        const { data, error } = await sb.from('drivers').select('id, name, code').order('name');
+        const { data, error } = await sb.from('drivers').select('id, name').order('name');
         if (!error && data) {
           _cachedDriversList = data;
           data.forEach(d => { cachedDrivers[d.id] = d.name; });
@@ -4287,10 +4235,11 @@
         if (window.Clerk && window.Clerk.user) {
           staffName = window.Clerk.user.fullName || window.Clerk.user.firstName || (window.Clerk.user.primaryEmailAddress ? window.Clerk.user.primaryEmailAddress.emailAddress : '') || 'Staff';
         }
-        await sb.from('driver_orders').update({ 
-          updated_at: new Date().toISOString(),
+        // driver_orders has no updated_at column: sending it made the whole save fail (R2), so who edited was never kept
+        var editedBy = await sb.from('driver_orders').update({
           last_edited_by: staffName
         }).eq('id', order.id);
+        if (editedBy.error) errors.push(editedBy.error);
 
         if (errors.length) {
           staffToast(errors.length + ' change(s) failed to save. Check console for details.', 'error', 4000);
@@ -4314,12 +4263,10 @@
             staffName = window.Clerk.user.fullName || window.Clerk.user.firstName || 'Staff';
           }
           var driverName = getDriverName(order.driver_id);
-          var { triggerPushNotification } = await import('/push-utils.js');
-          await triggerPushNotification('UPDATE', 'driver_order_items', {
+          var { notifyStaffEdit } = await import('/push-utils.js');
+          await notifyStaffEdit(await window.bakeryDb.clerkToken(), {
             order_id: order.id,
-            driver_id: order.driver_id,
-            edited_by: staffName,
-            driver_name: driverName
+            edited_by: staffName
           });
         } catch(e) { console.warn('Push notification failed:', e); }
       }
@@ -4339,6 +4286,9 @@
     }
 
     function tryRestoreDeviceSession() {
+      // Since R3.2 the database answers only a real sign-in: with no Clerk session there's nothing this phone could
+      // load, so it goes to the sign-in screen rather than a dashboard whose reads would all fail.
+      if (!(window.Clerk && window.Clerk.session)) return null;
       try {
         const saved = localStorage.getItem(STAFF_DEVICE_SESSION_KEY);
         if (!saved) return null;
@@ -4454,25 +4404,11 @@
             try {
               const sb = await getSupabaseClient();
               if (sb) {
-                const email = user.primaryEmailAddress?.emailAddress || '';
-                const { data: existing } = await sb
-                  .from('profiles')
-                  .select('role')
-                  .eq('clerk_user_id', user.id)
-                  .maybeSingle();
-
-                verifiedRole = existing?.role || 'customer';
-
-                if (existing) {
-                  sb.from('profiles')
-                    .update({ email: email })
-                    .eq('clerk_user_id', user.id)
-                    .then(() => {});
-                } else {
-                  sb.from('profiles')
-                    .insert({ clerk_user_id: user.id, email: email, role: 'customer' })
-                    .then(() => {});
-                }
+                // Your profile through the database's own function (R3.2): found by your sign-in, or an invite made for
+                // your email linked to you, or a new customer profile; your email kept up to date
+                const { data: me, error: meErr } = await sb.rpc('link_my_profile');
+                if (meErr) throw meErr;
+                verifiedRole = (me && me.role) || 'customer';
 
                 sessionStorage.setItem(`cecilia_staff_role_${user.id}`, verifiedRole);
 
@@ -4713,7 +4649,7 @@
       if (_cachedDriversList && _cachedDriversList.length > 0) {
         var html = '<option value="" data-en="— Select Driver —" data-es="— Seleccionar Conductor —">' + (staffLang === 'es' ? '— Seleccionar Conductor —' : '— Select Driver —') + '</option>';
         _cachedDriversList.forEach(function(d) {
-          html += '<option value="' + d.id + '">' + _esc(d.name) + ' (' + _esc(d.code) + ')</option>';
+          html += '<option value="' + d.id + '">' + _esc(d.name) + '</option>';
         });
         select.innerHTML = html;
       } else {
@@ -4721,12 +4657,12 @@
         var sb = await getSupabaseClient();
         if (sb) {
           try {
-            var { data, error } = await sb.from('drivers').select('*').order('name');
+            var { data, error } = await sb.from('drivers').select('id, name').order('name');
             if (!error && data) {
               _cachedDriversList = data;
               var html = '<option value="" data-en="— Select Driver —" data-es="— Seleccionar Conductor —">' + (staffLang === 'es' ? '— Seleccionar Conductor —' : '— Select Driver —') + '</option>';
               data.forEach(function(d) {
-                html += '<option value="' + d.id + '">' + _esc(d.name) + ' (' + _esc(d.code) + ')</option>';
+                html += '<option value="' + d.id + '">' + _esc(d.name) + '</option>';
               });
               select.innerHTML = html;
             }

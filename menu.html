@@ -34,7 +34,7 @@
     rel="stylesheet" />
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.101.0"></script>
   <script>
   (function() {
     const SUPABASE_URL = 'https://db.ceciliabakery.com';
@@ -5689,14 +5689,13 @@
             note: note || null,
           };
 
-          const { data: inserted, error } = await sb
-            .from('orders')
-            .insert(orderData)
-            .select('id')
-            .single();
+          // Through the database's own function (R3.3): it takes only an order's fields and ties a signed-in order to
+          // the sign-in token, not to what the page says. (This page doesn't load Clerk, so today this only runs if
+          // it ever does; the order then goes out as a guest's.)
+          const { data: newId, error } = await sb.rpc('place_website_order', { p_order: orderData });
 
-          if (!error && inserted) {
-            orderId = inserted.id;
+          if (!error && newId) {
+            orderId = newId;
           } else {
             console.error('Order insert error:', error);
           }
@@ -5719,7 +5718,7 @@
       // Redirect to confirmation if order was saved, else just open WhatsApp
       if (orderId) {
         sessionStorage.setItem('cecilia_last_order_id', orderId);
-        window.location.href = `/order-confirmation?id=${orderId.split('-')[0]}`;
+        window.location.href = `/order-confirmation?id=${orderId}`;  // the whole id: the first 8 characters never found the order
         window.open(waUrl, '_blank');
       } else {
         window.open(waUrl, '_blank');

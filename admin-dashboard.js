@@ -10,30 +10,13 @@ const SUPABASE_URL = 'https://db.ceciliabakery.com';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
 import { subscribeToPush as _subscribeToPush, unsubscribeFromPush } from './push-utils.js';
 
-// ── Push Notification Trigger ──
-// Calls the Edge Function to send push notifications to admins/drivers
-async function triggerPushNotification(type, table, record, old_record) {
-  try {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/send-push-notification`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${SUPABASE_KEY}`
-      },
-      body: JSON.stringify({ type, table, record, old_record })
-    });
-    const result = await res.json();
-    _log('Push notification result:', result);
-  } catch (e) {
-    console.warn('Push notification trigger failed:', e);
-  }
-}
-
 let sb = null;
 try {
   const supabaseLib = window.supabase;
-  if (supabaseLib && supabaseLib.createClient) {
-    sb = supabaseLib.createClient(SUPABASE_URL, SUPABASE_KEY);
+  if (supabaseLib && supabaseLib.createClient && window.bakeryDb) {
+    // The admin's own Clerk token on every request and live update, a fresh one each time (R3.2); signed out, a
+    // request fails and says so instead of quietly asking as nobody. Drivers' codes come only through driver_codes().
+    sb = window.bakeryDb.clerkClient(SUPABASE_URL, SUPABASE_KEY);
     _log('Admin: Supabase client initialized');
   } else {
     console.error('Supabase JS not loaded');
@@ -568,111 +551,14 @@ async function handleClerkUser(user) {
     const email = user.primaryEmailAddress?.emailAddress || '';
     console.log('[AUTH] Clerk user ID:', user.id, 'Email:', email);
 
-    // ── Strategy 1: Look up profile by clerk_user_id ──
+    // ── Your profile, through the database's own function (R3.2) ──
+    // Found by your sign-in; else an invite made for your email is linked to you; else a new customer profile.
+    // Your email is kept current. A failed answer is shown as a failure, never read as "not an admin".
     let existingRole = null;
     let profileFound = false;
-
-    try {
-      const resp1 = await sb
-        .from('profiles')
-        .select('role, email, clerk_user_id')
-        .eq('clerk_user_id', user.id)
-        .maybeSingle();
-
-      console.log('[AUTH] Lookup by clerk_user_id:', JSON.stringify(resp1?.data), 'Error:', JSON.stringify(resp1?.error));
-
-      if (resp1?.data) {
-        existingRole = resp1.data.role;
-        profileFound = true;
-        // Silently update email if needed
-        if (resp1.data.email !== email && email) {
-          await sb.from('profiles').update({ email }).eq('clerk_user_id', user.id);
-        }
-      }
-    } catch (e1) {
-      console.warn('[AUTH] Lookup 1 exception:', e1);
-    }
-
-    // ── Strategy 2: Fallback — look up by email ──
-    if (!profileFound && email) {
-      try {
-        const resp2 = await sb
-          .from('profiles')
-          .select('role, clerk_user_id, id')
-          .ilike('email', email)
-          .maybeSingle();
-
-        console.log('[AUTH] Lookup by email:', JSON.stringify(resp2?.data), 'Error:', JSON.stringify(resp2?.error));
-
-        if (resp2?.data) {
-          existingRole = resp2.data.role;
-          profileFound = true;
-          // Link the Clerk user ID to this profile if not already linked
-          if (!resp2.data.clerk_user_id || resp2.data.clerk_user_id !== user.id) {
-            console.log('[AUTH] Linking clerk_user_id to existing profile');
-            await sb.from('profiles').update({ clerk_user_id: user.id }).eq('id', resp2.data.id);
-          }
-        }
-      } catch (e2) {
-        console.warn('[AUTH] Lookup 2 exception:', e2);
-      }
-    }
-
-    // ── Strategy 3: Last resort — fetch ALL profiles and check ──
-    if (!profileFound) {
-      try {
-        const resp3 = await sb
-          .from('profiles')
-          .select('id, role, clerk_user_id, email')
-          .order('created_at', { ascending: false })
-          .limit(20);
-
-        console.log('[AUTH] All profiles dump:', JSON.stringify(resp3?.data), 'Error:', JSON.stringify(resp3?.error));
-
-        if (resp3?.data) {
-          const match = resp3.data.find(p =>
-            p.clerk_user_id === user.id ||
-            (p.email && p.email.toLowerCase() === email.toLowerCase())
-          );
-          if (match) {
-            existingRole = match.role;
-            profileFound = true;
-            console.log('[AUTH] Found match via dump:', JSON.stringify(match));
-          }
-        }
-      } catch (e3) {
-        console.warn('[AUTH] Strategy 3 exception:', e3);
-      }
-    }
-
-    // ── Create profile if none exists ──
-    if (!profileFound) {
-      console.log('[AUTH] No profile found — creating new one with clerk_user_id:', user.id, 'email:', email);
-      try {
-        const { data: inserted, error: insertErr } = await sb.from('profiles')
-          .insert({ clerk_user_id: user.id, email: email, role: 'customer' })
-          .select()
-          .single();
-        if (insertErr) {
-          console.error('[AUTH] Insert error:', JSON.stringify(insertErr));
-          const { error: retryErr } = await sb.from('profiles')
-            .insert({ clerk_user_id: user.id, email: email, role: 'customer' });
-          if (retryErr) {
-            console.error('[AUTH] Retry insert error:', JSON.stringify(retryErr));
-          } else {
-            console.log('[AUTH] Retry insert succeeded');
-            existingRole = 'customer';
-            profileFound = true;
-          }
-        } else {
-          console.log('[AUTH] Profile created successfully:', JSON.stringify(inserted));
-          existingRole = 'customer';
-          profileFound = true;
-        }
-      } catch (ie) {
-        console.error('[AUTH] Insert exception:', ie);
-      }
-    }
+    const { data: me, error: meErr } = await sb.rpc('link_my_profile');
+    if (meErr) throw meErr;
+    if (me) { existingRole = me.role; profileFound = true; }
 
     console.log('[AUTH] Final role:', existingRole, '| Profile found:', profileFound);
 
@@ -1011,11 +897,23 @@ function loadDriversCache() {
   return _driversLoading;
 }
 
+// The columns any signed-in reader of drivers may see; the code is not one of them (decision 4).
+const DRIVER_COLS = 'id, name, phone, is_active, language, created_at, updated_at, advanced_features, scanner_enabled, voice_order_enabled';
+
+// Drivers' codes, admin only, through the database's driver_codes() (all, or one driver's): {driver_id: code}.
+async function driverCodes(driverId) {
+  const { data, error } = await sb.rpc('driver_codes', driverId ? { p_driver_id: driverId } : {});
+  if (error) throw error;
+  const map = {};
+  (data || []).forEach(r => { map[r.driver_id] = r.code || ''; });
+  return map;
+}
+
 async function _fetchDrivers() {
   _driversTriedAt = Date.now();
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const { data, error } = await sb.from('drivers').select('id, name, code, scanner_enabled, is_active').order('name');
+      const { data, error } = await sb.from('drivers').select('id, name, scanner_enabled, is_active').order('name');
       if (error) throw error;
       // The bakery always has drivers, so an empty answer is a failed read, not news.
       if (!data || data.length === 0) throw new Error('empty driver list');
@@ -5629,8 +5527,12 @@ function showDriversProfileView() {
 // ── DRIVER LIST ─────────────────────
 async function loadDriverList() {
   try {
-    const { data: drivers } = await sb.from('drivers').select('*').order('name');
+    const { data: drivers, error: driversErr } = await sb.from('drivers').select(DRIVER_COLS).order('name');
+    if (driversErr) throw driversErr;
     if (!drivers) { driverListData = []; renderDriverTable(); return; }
+    // The eye button and search by code: codes from the admin-only function
+    const codes = await driverCodes();
+    drivers.forEach(d => { d.code = codes[d.id] || ''; });
 
     // Compute outstanding balance per driver
     const { data: orders } = await sb.from('driver_orders')
@@ -5660,7 +5562,7 @@ async function loadDriverList() {
 function renderDriverTable() {
   const search = (document.getElementById('driver-search').value || '').toLowerCase();
   let filtered = driverListData.filter(d =>
-    d.name.toLowerCase().includes(search) || d.code.toLowerCase().includes(search)
+    d.name.toLowerCase().includes(search) || (d.code || '').toLowerCase().includes(search)
   );
 
   // Sort
@@ -5756,8 +5658,9 @@ window.showEditDriver = async function(driverId) {
   titleEl.setAttribute('data-es', 'Editar Conductor');
 
   // Fetch driver
-  const { data: driver } = await sb.from('drivers').select('*').eq('id', driverId).single();
+  const { data: driver } = await sb.from('drivers').select(DRIVER_COLS).eq('id', driverId).single();
   if (!driver) { showToast('Driver not found', 'error'); return; }
+  driver.code = (await driverCodes(driverId))[driverId] || '';
 
   document.getElementById('df-name').value = driver.name;
   document.getElementById('df-code').value = driver.code;
@@ -6007,9 +5910,11 @@ async function saveDriver() {
   if (!code) { showToast(lang === 'es' ? 'El código es obligatorio' : 'Code is required', 'error'); return; }
 
   // Check unique code
-  const { data: existing } = await sb.from('drivers').select('id').eq('code', code);
+  // Codes are matched the way the driver signs in (case and spaces don't count), through the admin's function
+  const allCodes = await driverCodes();
+  const existing = Object.keys(allCodes).filter(id => (allCodes[id] || '').trim().toLowerCase() === code.trim().toLowerCase()).map(id => ({ id }));
   if (existing && existing.length > 0) {
-    const isOwnCode = editingDriverId && existing[0].id === editingDriverId;
+    const isOwnCode = editingDriverId && existing.every(e => e.id === editingDriverId);
     if (!isOwnCode) {
       showToast(lang === 'es' ? 'Ya existe un conductor con ese código' : 'A driver with that code already exists', 'error');
       return;
@@ -6133,8 +6038,9 @@ window.showDriverProfile = async function(driverId) {
   profileDriverId = driverId;
 
   // Fetch driver
-  const { data: driver } = await sb.from('drivers').select('*').eq('id', driverId).single();
+  const { data: driver } = await sb.from('drivers').select(DRIVER_COLS).eq('id', driverId).single();
   if (!driver) return;
+  try { driver.code = (await driverCodes(driverId))[driverId] || ''; } catch (e) { console.error('Driver code:', e); driver.code = ''; }
 
   // Fetch all orders for this driver to compute financials and recent activity
   const { data: allOrders } = await sb.from('driver_orders')
@@ -6529,14 +6435,12 @@ if (document.readyState === 'loading') {
 async function updateStaffRole(targetClerkUserId, newRole) {
   if (!currentUser) throw new Error('Not authenticated');
 
+  // Sent with the admin's own sign-in token: the server asks the database who's calling (R3.4)
   const resp = await fetch('/api/update-staff-role', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      clerk_user_id: targetClerkUserId,
-      role: newRole,
-      admin_clerk_user_id: currentUser.id,
-    }),
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + await window.bakeryDb.clerkToken() },
+    body: JSON.stringify(typeof targetClerkUserId === 'object' ? { ...targetClerkUserId, role: newRole }
+      : { clerk_user_id: targetClerkUserId, role: newRole }),
   });
 
   let data;
@@ -8339,32 +8243,10 @@ window.grantStaffByEmail = async function() {
   }
 
   try {
-    // Find profile by email
-    const { data: profiles, error } = await sb
-      .from('profiles')
-      .select('id, clerk_user_id, email, role')
-      .ilike('email', email)
-      .limit(1);
-
-    if (error) throw error;
-
-    if (!profiles || profiles.length === 0) {
-      // No profile exists — create one with the desired role right now
-      // The user can link their Clerk ID when they sign in later
-      const { data: newProfile, error: insertErr } = await sb
-        .from('profiles')
-        .insert({ email: email, role: newRole })
-        .select()
-        .single();
-
-      if (insertErr) {
-        // Retry without .select().single()
-        const { error: retryErr } = await sb
-          .from('profiles')
-          .insert({ email: email, role: newRole });
-        if (retryErr) throw retryErr;
-      }
-
+    // A role is set only on the server, by email: an existing profile gets the role, or one is made for that email
+    // and linked when they first sign in (R3.2/R3.4; the database refuses a role change from a page)
+    const result = await updateStaffRole({ email }, newRole);
+    if (result && result.created) {
       emailInput.value = '';
       showToast(
         lang === 'es'
@@ -8374,21 +8256,6 @@ window.grantStaffByEmail = async function() {
       );
       await loadStaffSection();
       return;
-    }
-
-    const profile = profiles[0];
-
-    // Profile exists — update role directly via Supabase
-    if (profile.clerk_user_id) {
-      // Has Clerk ID — use the API
-      await updateStaffRole(profile.clerk_user_id, newRole);
-    } else {
-      // No Clerk ID yet — update role directly in DB
-      const { error: updateErr } = await sb
-        .from('profiles')
-        .update({ role: newRole })
-        .eq('id', profile.id);
-      if (updateErr) throw updateErr;
     }
 
     emailInput.value = '';
@@ -10113,6 +9980,7 @@ async function _noScanTicketFile(file) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + await window.bakeryDb.clerkToken(),
         'x-user-role': 'admin',
         'x-user-email': userEmail
       },
@@ -11217,7 +11085,7 @@ function _noInitTimePicker(initialVal, cb) {
 
       const res = await fetch('/api/voice-order', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + await window.bakeryDb.clerkToken() },
         body: JSON.stringify({
           audio: base64,
           products,
@@ -11384,7 +11252,7 @@ async function initOrderCompiler() {
     // If cache is empty, load it
     if (!driversCache || driversCache.length === 0) {
       try {
-        const { data, error } = await sb.from('drivers').select('*').order('name');
+        const { data, error } = await sb.from('drivers').select('id, name, scanner_enabled, is_active').order('name');
         if (!error && data) {
           driversCache = data;
         }
@@ -11396,7 +11264,7 @@ async function initOrderCompiler() {
     // Render driver select options
     let html = `<option value="" data-en="— Select Driver —" data-es="— Seleccionar Conductor —">${lang === 'es' ? '— Seleccionar Conductor —' : '— Select Driver —'}</option>`;
     driversCache.forEach(d => {
-      html += `<option value="${d.id}">${_esc(d.name)} (${_esc(d.code)})</option>`;
+      html += `<option value="${d.id}">${_esc(d.name)}</option>`;
     });
     select.innerHTML = html;
   }

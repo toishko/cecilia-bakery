@@ -1,8 +1,14 @@
 // Vercel Serverless Function — updates a user's role in the profiles table
 // Uses the Supabase service role key to bypass RLS + the guard_profile_role trigger
-// Only allows requests from verified admins.
+// Only allows requests from verified admins: since R3.4 (2026-11-24) the caller is whoever the database says their
+// own sign-in token belongs to (rpc my_role), never an id sent in the body.
+//
+// POST {clerk_user_id, role}   a signed-in person's role
+// POST {email, role}           the role of the profile with that email, or a new profile for it, linked to them the
+//                              first time they sign in (link_my_profile()); answers {created: true} when made
 
 import { createClient } from '@supabase/supabase-js';
+import { callerRole } from './lib/who.js';
 
 // ── Allowed origins ──
 const ALLOWED_ORIGINS = [
@@ -45,7 +51,7 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     return res.status(200).end();
   }
 
@@ -78,43 +84,77 @@ export default async function handler(req, res) {
   }
 
   // Parse body
-  const { clerk_user_id, role, admin_clerk_user_id } = req.body || {};
+  const { clerk_user_id, role } = req.body || {};
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
 
-  if (!clerk_user_id || typeof clerk_user_id !== 'string') {
+  if (!clerk_user_id && !email) {
+    return res.status(400).json({ success: false, message: 'clerk_user_id or email is required' });
+  }
+  if (clerk_user_id && typeof clerk_user_id !== 'string') {
     return res.status(400).json({ success: false, message: 'clerk_user_id is required' });
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, message: 'Not an email address' });
   }
   if (!role || !VALID_ROLES.includes(role)) {
     return res.status(400).json({ success: false, message: `Invalid role. Must be one of: ${VALID_ROLES.join(', ')}` });
   }
-  if (!admin_clerk_user_id || typeof admin_clerk_user_id !== 'string') {
-    return res.status(400).json({ success: false, message: 'admin_clerk_user_id is required' });
-  }
-
-  // Prevent self-demotion by admins
-  if (clerk_user_id === admin_clerk_user_id && role !== 'admin') {
-    return res.status(400).json({ success: false, message: 'Cannot change your own role' });
-  }
 
   try {
+    // ── Step 1: The caller is an admin, as the database sees their own token ──
+    let caller;
+    try {
+      caller = await callerRole(req);
+    } catch (e) {
+      console.error('Who-is-calling check failed:', e.message);
+      return res.status(502).json({ success: false, message: 'Server error verifying admin' });
+    }
+    if (caller.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Only admins can change user roles' });
+    }
+    const adminClerkId = caller.claims.sub;
+
+    // Prevent self-demotion by admins
+    if (clerk_user_id && clerk_user_id === adminClerkId && role !== 'admin') {
+      return res.status(400).json({ success: false, message: 'Cannot change your own role' });
+    }
+
     // Create service-role client (bypasses RLS)
     const sbAdmin = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    // ── Step 1: Verify the requesting user is an admin ──
-    const { data: adminProfile, error: adminErr } = await sbAdmin
-      .from('profiles')
-      .select('role')
-      .eq('clerk_user_id', admin_clerk_user_id)
-      .maybeSingle();
-
-    if (adminErr) {
-      console.error('Admin lookup error:', adminErr);
-      return res.status(500).json({ success: false, message: 'Server error verifying admin' });
-    }
-
-    if (!adminProfile || adminProfile.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Only admins can change user roles' });
+    // ── By email: that profile's role, or a new profile for the email ──
+    if (!clerk_user_id) {
+      const { data: found, error: findErr } = await sbAdmin
+        .from('profiles').select('id, clerk_user_id, email, role')
+        .ilike('email', email.replace(/[\\%_]/g, (c) => '\\' + c)).limit(2);
+      if (findErr) {
+        console.error('Profile lookup error:', findErr);
+        return res.status(500).json({ success: false, message: 'Failed to update role' });
+      }
+      if (found && found.length > 1) {
+        return res.status(409).json({ success: false, message: 'More than one profile has that email' });
+      }
+      if (found && found.length === 1) {
+        if (found[0].clerk_user_id && found[0].clerk_user_id === adminClerkId && role !== 'admin') {
+          return res.status(400).json({ success: false, message: 'Cannot change your own role' });
+        }
+        const { data: upd, error: updErr } = await sbAdmin.from('profiles').update({ role })
+          .eq('id', found[0].id).select('id, clerk_user_id, email, role').maybeSingle();
+        if (updErr || !upd) {
+          console.error('Role update error:', updErr);
+          return res.status(500).json({ success: false, message: 'Failed to update role' });
+        }
+        return res.status(200).json({ success: true, message: `Role updated to "${role}"`, profile: upd });
+      }
+      const { data: made, error: makeErr } = await sbAdmin.from('profiles').insert({ email, role })
+        .select('id, clerk_user_id, email, role').maybeSingle();
+      if (makeErr || !made) {
+        console.error('Profile insert error:', makeErr);
+        return res.status(500).json({ success: false, message: 'Failed to create the profile' });
+      }
+      return res.status(200).json({ success: true, created: true, message: `Account created with ${role} access`, profile: made });
     }
 
     // ── Step 2: Update the target user's role ──

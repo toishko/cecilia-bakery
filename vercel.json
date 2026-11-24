@@ -22,7 +22,7 @@
     },
     {
       "source": "/product-manager",
-      "destination": "/product-manager.html"
+      "destination": "/admin-dashboard.html"
     },
     {
       "source": "/admin-dashboard/:path*",

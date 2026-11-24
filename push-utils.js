@@ -103,15 +103,15 @@ export async function subscribeToPush(sb, userType, userId, lang, showToast) {
       _log('Existing push subscription found (VAPID key verified)');
     }
 
-    // Save subscription to Supabase
+    // Save the sign-up through the database's own function (R3.3): it checks the phone belongs to the person signed in
     const subJson = sub.toJSON();
-    const { error } = await sb.from('push_subscriptions').upsert({
-      user_type: userType,
-      user_id: userId,
-      endpoint: subJson.endpoint,
-      p256dh: subJson.keys.p256dh,
-      auth: subJson.keys.auth
-    }, { onConflict: 'user_type,user_id,endpoint' });
+    const { error } = await sb.rpc('save_push_subscription', {
+      p_user_type: userType,
+      p_user_id: String(userId),
+      p_endpoint: subJson.endpoint,
+      p_p256dh: subJson.keys.p256dh,
+      p_auth: subJson.keys.auth
+    });
 
     if (error) {
       console.error('Push sub save error:', error);
@@ -139,10 +139,10 @@ export async function unsubscribeFromPush(sb, userType, userId) {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
     if (sub) {
-      await sb.from('push_subscriptions').delete()
-        .eq('user_type', userType)
-        .eq('user_id', userId)
-        .eq('endpoint', sub.endpoint);
+      const { error } = await sb.rpc('remove_push_subscription', {
+        p_user_type: userType, p_user_id: String(userId), p_endpoint: sub.endpoint
+      });
+      if (error) console.warn('Push sign-up removal:', error.message);
       await sub.unsubscribe();
       _log('Push subscription cleaned up for', userType, userId);
     }
@@ -152,29 +152,22 @@ export async function unsubscribeFromPush(sb, userType, userId) {
 }
 
 /**
- * Trigger a push notification via the Supabase Edge Function.
- * Matches the signature used in admin-dashboard.js and driver-order.js.
+ * Tell the admins a staff member edited a driver's order (the push function's "Order Edited").
+ * Sent with the staff member's own sign-in token: since R3.4 the push function takes only the database's own calls
+ * and, for this one notice, a staff or admin token; it reads the order's driver itself.
  *
- * @param {string} type — 'INSERT' or 'UPDATE'
- * @param {string} table — table name (e.g. 'driver_orders')
- * @param {object} record — the new/current record
- * @param {object} [old_record] — the old record (for UPDATEs)
+ * @param {string} token — the caller's Clerk token (template "supabase")
+ * @param {object} record — { order_id, edited_by }
  */
-export async function triggerPushNotification(type, table, record, old_record) {
+export async function notifyStaffEdit(token, record) {
   const SUPABASE_URL = 'https://db.ceciliabakery.com';
   const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
-  try {
-    const res = await fetch(SUPABASE_URL + '/functions/v1/send-push-notification', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + SUPABASE_KEY
-      },
-      body: JSON.stringify({ type, table, record, old_record })
-    });
-    const result = await res.json();
-    _log('Push notification result:', result);
-  } catch (e) {
-    console.warn('Push notification trigger failed:', e);
-  }
+  if (!token) throw new Error('Not signed in');
+  const res = await fetch(SUPABASE_URL + '/functions/v1/send-push-notification', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + token },
+    body: JSON.stringify({ type: 'UPDATE', table: 'driver_order_items', record })
+  });
+  if (!res.ok) throw new Error('Push function answered ' + res.status);
+  _log('Push notification result:', await res.json().catch(() => null));
 }

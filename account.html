@@ -27,7 +27,8 @@
     rel="stylesheet" />
 
   <!-- Supabase -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.101.0"></script>
+  <script src="/db-who.js"></script>
   <script>
     (function () {
       const SUPABASE_URL = 'https://db.ceciliabakery.com';
@@ -36,39 +37,13 @@
       window.__SUPABASE_KEY = SUPABASE_KEY;
     })();
 
-    // Authenticated Supabase client using Clerk JWT (singleton — created once, reused)
+    // The database client sends your own Clerk token on every request (R3.2), a fresh one each time; signed out, a
+    // request fails and says so instead of quietly asking as nobody (which showed "No orders yet").
     let _cachedSupabaseClient = null;
     async function getSupabaseClient() {
-      if (_cachedSupabaseClient) return _cachedSupabaseClient;
-      if (!window.supabase) return null;
-      try {
-        const token = await window.Clerk?.session?.getToken({ template: 'supabase' });
-        if (token) {
-          _cachedSupabaseClient = window.supabase.createClient(window.__SUPABASE_URL, window.__SUPABASE_KEY, {
-            global: {
-              headers: {
-                Authorization: `Bearer ${token}`
-              }
-            },
-            auth: {
-              persistSession: false,
-              autoRefreshToken: false,
-              detectSessionInUrl: false
-            }
-          });
-          return _cachedSupabaseClient;
-        }
-      } catch (e) {
-        console.warn('Clerk token fetch failed:', e);
+      if (!_cachedSupabaseClient && window.bakeryDb) {
+        _cachedSupabaseClient = window.bakeryDb.clerkClient(window.__SUPABASE_URL, window.__SUPABASE_KEY);
       }
-      // Fallback: unauthenticated client (also cached)
-      _cachedSupabaseClient = window.supabase.createClient(window.__SUPABASE_URL, window.__SUPABASE_KEY, {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false,
-          detectSessionInUrl: false
-        }
-      });
       return _cachedSupabaseClient;
     }
   </script>
@@ -1182,13 +1157,7 @@
        FETCH ACCOUNT DATA
        ════════════════════════════════════════ */
     async function loadAccountData(userId) {
-      let sb;
-      try {
-        sb = await getSupabaseClient();
-      } catch (e) {
-        console.warn('Supabase authenticated client not available:', e);
-        sb = window.__supabase;
-      }
+      const sb = await getSupabaseClient();
       if (!sb) {
         console.warn('Supabase not available');
         renderLoyalty({});
@@ -1209,12 +1178,17 @@
             .order('created_at', { ascending: false })
         ]);
 
+        if (profileResult.error || ordersResult.error) throw (ordersResult.error || profileResult.error);
         renderLoyalty(profileResult.data || {});
         renderOrders(ordersResult.data || []);
+        // Your profile linked and its email kept current (R3.2); it doesn't hold up the page
+        sb.rpc('link_my_profile').then(({ error }) => { if (error) console.warn('Profile link:', error.message); });
       } catch (err) {
         console.error('Error loading account data:', err);
         renderLoyalty({});
-        renderOrders([]);
+        const box = document.getElementById('orders-list');
+        if (box) box.innerHTML = '<div class="empty-orders-card"><div class="empty-orders-title">We couldn\'t load your orders</div>'
+          + '<p class="empty-orders-sub">Check your connection and reload the page.</p></div>';
       }
     }
 
