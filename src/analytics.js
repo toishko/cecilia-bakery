@@ -127,6 +127,8 @@ async function load() {
     capture_performance: { web_vitals: true },
     // Page errors go to Toisko's portal, one place (Rivo's Error tracking plan, decision 1)
     capture_exceptions: false,
+    // No surveys on this site: don't fetch PostHog's survey add-on (seen loading on Nivar's, 2026-11-19)
+    disable_surveys: true,
   });
   // Turned back on in another visit: PostHog still remembers its own "no" from then
   if (ph.has_opted_out_capturing()) ph.opt_in_capturing({ captureEventName: false });

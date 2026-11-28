@@ -368,13 +368,13 @@
 
   <!-- ═══ MAIN CONTENT ═══ -->
   <!-- English and Spanish (the site's language choice, localStorage "lang"). The visit-counting words were approved
-       in Rivo's Site analytics plan (privacy-words.md); OWNER-EMAIL-NEEDED marks the owner's email, still to come. -->
+       in Rivo's Site analytics plan (privacy-words.md); the owner's OK and the email for requests (hello@toisko.com) came 2026-11-27. -->
   <div class="terms-container">
 
    <div data-lang="en">
     <div class="terms-eyebrow">Privacy</div>
     <h1 class="terms-page-title">Privacy <em>Policy</em></h1>
-    <p class="terms-updated">Last Updated: October 2026 · <button class="lang-link" type="button" onclick="toggleLang()" lang="es">Leer en español</button></p>
+    <p class="terms-updated">Last Updated: November 2026 · <button class="lang-link" type="button" onclick="toggleLang()" lang="es">Leer en español</button></p>
 
     <p class="terms-intro">
       At Cecilia Bakery, your privacy matters to us. This policy explains what information we collect when
@@ -425,7 +425,7 @@
       <h2 class="terms-section-title">How We Store Your Data</h2>
       <p>We take the security of your data seriously and use industry-standard services to protect it:</p>
       <ul>
-        <li><strong>Order and account data</strong> is stored securely via Supabase, which provides enterprise-grade database security with encryption at rest and in transit</li>
+        <li><strong>Order and account data</strong> is kept in our own database, on a private server that Toisko, our web partner, runs for us. It uses Supabase's free, open-source database software; Supabase the company doesn't run it or see your data. Everything sent between your device and our site is encrypted (HTTPS), and the database is copied every night to a private backup</li>
         <li><strong>Payment data</strong> is handled entirely by Clover's PCI-compliant payment infrastructure — your raw card details never touch our servers</li>
         <li><strong>Authentication</strong> is managed by Clerk, which uses industry-standard security practices including encrypted sessions and secure token management</li>
       </ul>
@@ -442,7 +442,8 @@
       <ul>
         <li><strong>Clover</strong> — payment processing<br><a href="https://www.clover.com/privacy-policy" target="_blank" rel="noopener" class="terms-service-link">clover.com/privacy-policy ↗</a></li>
         <li><strong>Clerk</strong> — authentication and sign-in<br><a href="https://clerk.com/legal/privacy" target="_blank" rel="noopener" class="terms-service-link">clerk.com/legal/privacy ↗</a></li>
-        <li><strong>Supabase</strong> — secure data storage<br><a href="https://supabase.com/privacy" target="_blank" rel="noopener" class="terms-service-link">supabase.com/privacy ↗</a></li>
+        <li><strong>Hostinger</strong> — rents us the server our website and database run on, and keeps a weekly backup copy of it<br><a href="https://www.hostinger.com/legal/privacy-policy" target="_blank" rel="noopener" class="terms-service-link">hostinger.com/legal/privacy-policy ↗</a></li>
+        <li><strong>Supabase</strong> — held our data until October 2026; an older copy stays switched off there until it is deleted<br><a href="https://supabase.com/privacy" target="_blank" rel="noopener" class="terms-service-link">supabase.com/privacy ↗</a></li>
         <li><strong>PostHog</strong> — counting visits and seeing how our website is used<br><a href="https://posthog.com/privacy" target="_blank" rel="noopener" class="terms-service-link">posthog.com/privacy ↗</a></li>
       </ul>
       <p>We only share the minimum data necessary with each provider to deliver our service to you.</p>
@@ -460,7 +461,7 @@
         <li><strong>Request deletion</strong> — ask us to delete your account and all associated personal data</li>
         <li><strong>Request correction</strong> — ask us to update or correct any inaccurate information</li>
       </ul>
-      <p>To make any of these requests, email us at <a href="mailto:OWNER-EMAIL-NEEDED" class="terms-service-link">OWNER-EMAIL-NEEDED</a> or contact us through our website. We will respond to all requests within <strong>30 days</strong>.</p>
+      <p>To make any of these requests, email us at <a href="mailto:hello@toisko.com" class="terms-service-link">hello@toisko.com</a> or contact us through our website. We will respond to all requests within <strong>30 days</strong>.</p>
     </div>
 
     <div class="terms-divider"></div>
@@ -518,7 +519,7 @@
    <div data-lang="es" lang="es" hidden>
     <div class="terms-eyebrow">Privacidad</div>
     <h1 class="terms-page-title">Política de <em>Privacidad</em></h1>
-    <p class="terms-updated">Última actualización: octubre de 2026 · <button class="lang-link" type="button" onclick="toggleLang()" lang="en">Read in English</button></p>
+    <p class="terms-updated">Última actualización: noviembre de 2026 · <button class="lang-link" type="button" onclick="toggleLang()" lang="en">Read in English</button></p>
 
     <p class="terms-intro">
       En Cecilia Bakery, tu privacidad nos importa. Esta política explica qué información recogemos cuando
@@ -566,7 +567,7 @@
       <h2 class="terms-section-title">Cómo guardamos tus datos</h2>
       <p>Nos tomamos en serio la seguridad de tus datos y usamos servicios reconocidos para protegerlos:</p>
       <ul>
-        <li><strong>Los datos de pedidos y de cuentas</strong> se guardan de forma segura con Supabase, que protege la base de datos con cifrado, tanto guardada como en tránsito</li>
+        <li><strong>Los datos de pedidos y de cuentas</strong> se guardan en nuestra propia base de datos, en un servidor privado que Toisko, nuestro socio de la página web, maneja para nosotros. Usa el programa de base de datos gratuito y de código abierto de Supabase; la empresa Supabase no lo maneja ni ve tus datos. Todo lo que se envía entre tu dispositivo y nuestra página va cifrado (HTTPS), y la base de datos se copia cada noche en una copia de seguridad privada</li>
         <li><strong>Los datos de pago</strong> los maneja por completo el sistema de pago de Clover, que cumple con la norma PCI: los datos de tu tarjeta nunca pasan por nuestros servidores</li>
         <li><strong>El inicio de sesión</strong> lo maneja Clerk, con prácticas de seguridad estándar como sesiones cifradas y un manejo seguro de los códigos de acceso</li>
       </ul>
@@ -582,7 +583,8 @@
       <ul>
         <li><strong>Clover</strong> — procesamiento de pagos<br><a href="https://www.clover.com/privacy-policy" target="_blank" rel="noopener" class="terms-service-link">clover.com/privacy-policy ↗</a></li>
         <li><strong>Clerk</strong> — inicio de sesión<br><a href="https://clerk.com/legal/privacy" target="_blank" rel="noopener" class="terms-service-link">clerk.com/legal/privacy ↗</a></li>
-        <li><strong>Supabase</strong> — almacenamiento seguro de datos<br><a href="https://supabase.com/privacy" target="_blank" rel="noopener" class="terms-service-link">supabase.com/privacy ↗</a></li>
+        <li><strong>Hostinger</strong> — nos alquila el servidor donde funcionan nuestra página y nuestra base de datos, y guarda una copia de seguridad semanal<br><a href="https://www.hostinger.com/legal/privacy-policy" target="_blank" rel="noopener" class="terms-service-link">hostinger.com/legal/privacy-policy ↗</a></li>
+        <li><strong>Supabase</strong> — guardó nuestros datos hasta octubre de 2026; una copia anterior queda apagada allí hasta que se borre<br><a href="https://supabase.com/privacy" target="_blank" rel="noopener" class="terms-service-link">supabase.com/privacy ↗</a></li>
         <li><strong>PostHog</strong> — para contar visitas y ver cómo se usa nuestra página<br><a href="https://posthog.com/privacy" target="_blank" rel="noopener" class="terms-service-link">posthog.com/privacy ↗</a></li>
       </ul>
       <p>Solo compartimos con cada proveedor los datos mínimos necesarios para darte nuestro servicio.</p>
@@ -599,7 +601,7 @@
         <li><strong>Pedir que se borren</strong> — pedirnos que borremos tu cuenta y todos los datos personales que van con ella</li>
         <li><strong>Pedir una corrección</strong> — pedirnos que actualicemos o corrijamos cualquier dato que no esté bien</li>
       </ul>
-      <p>Para hacer cualquiera de estas solicitudes, escríbenos a <a href="mailto:OWNER-EMAIL-NEEDED" class="terms-service-link">OWNER-EMAIL-NEEDED</a> o contáctanos a través de nuestra página. Respondemos a todas las solicitudes en un plazo de <strong>30 días</strong>.</p>
+      <p>Para hacer cualquiera de estas solicitudes, escríbenos a <a href="mailto:hello@toisko.com" class="terms-service-link">hello@toisko.com</a> o contáctanos a través de nuestra página. Respondemos a todas las solicitudes en un plazo de <strong>30 días</strong>.</p>
     </div>
 
     <div class="terms-divider"></div>

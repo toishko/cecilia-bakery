@@ -1260,10 +1260,13 @@
           // Clerk not loaded — show signin state with note
           console.warn('Clerk not available');
           showState('signin');
+          window.bakeryTrack?.('checkout_sign_in_asked', { ...cartFigures(), sign_in: 'did not load' });
         }
       } catch (err) {
         console.error('Clerk init error:', err);
         showState('signin');
+        // The sign-in wall shows either way; counted, marked, so a sign-in outage shows in the numbers
+        window.bakeryTrack?.('checkout_sign_in_asked', { ...cartFigures(), sign_in: 'did not load' });
       }
     });
 
