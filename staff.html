@@ -4364,6 +4364,7 @@
             const restored = tryRestoreDeviceSession();
             if (restored) {
               currentUser = restored;
+              window.bakeryRole = restored.role;  // for the visit counter: admin or staff, never who (src/analytics.js)
               showState('dashboard');
               populateUserInfo(restored);
               await Promise.all([
@@ -4388,6 +4389,7 @@
               || sessionStorage.getItem(`cecilia_staff_role_${user.id}`);
 
             if (cachedRole === 'admin' || cachedRole === 'staff') {
+              window.bakeryRole = cachedRole;  // for the visit counter: admin or staff, never who (src/analytics.js)
               showState('dashboard');
               populateUserInfo(user);
               Promise.all([
@@ -4425,6 +4427,8 @@
               verifiedRole = cachedRole || user.publicMetadata?.role || user.unsafeMetadata?.role || 'staff';
             }
 
+            window.bakeryRole = verifiedRole;  // for the visit counter: admin or staff, never who (src/analytics.js)
+
             // Save persistent device session for phone auto-login
             saveDeviceSession(user, verifiedRole);
 
@@ -4453,6 +4457,7 @@
           const restored = tryRestoreDeviceSession();
           if (restored) {
             currentUser = restored;
+            window.bakeryRole = restored.role;  // for the visit counter: admin or staff, never who (src/analytics.js)
             showState('dashboard');
             populateUserInfo(restored);
             await Promise.all([
@@ -5686,6 +5691,8 @@
   window.whatsappShareStaffCompiler = whatsappShareStaffCompiler;
 
   </script>
+  <!-- Visit counting (Rivo's Site analytics plan, Phase 3): screens and named taps by role, no recordings, all text masked -->
+  <script type="module" src="/src/analytics.js"></script>
 </body>
 
 </html>

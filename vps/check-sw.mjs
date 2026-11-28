@@ -99,6 +99,9 @@ const alone = [
   [`${SITE}/ingest/static/recorder.js?v=1.438.3`, "the visit counter's files (/ingest/static)"],
   [`${SITE}/ingest/array/phc_w3bXfrepJ8vAosYGsyinmjd6tFVwEk2fqzRQKCNAHwe8/config.js`, "the visit counter's settings (/ingest/array)"],
   [`${SITE}/ingest/flags/?v=2&config=true`, "the visit counter's answers (/ingest)"],
+  [`${SITE}/ingest/static/dead-clicks-autocapture.js?v=1.438.3`, "the visit counter's dead-click add-on (staff apps too)"],
+  [`${SITE}/ingest/static/web-vitals.js?v=1.438.3`, "the visit counter's page-speed add-on (staff apps too)"],
+  [`${SITE}/ingest/i/v0/e/?ip=0&ver=1.438.3`, "the visit counter's events, asked for with GET"],
   ['https://us.i.posthog.com/e/', 'PostHog itself'],
 ];
 for (const [url, what] of alone) {
