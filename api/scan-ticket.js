@@ -4,6 +4,8 @@
 
 import sharp from 'sharp';
 import { logAiUsage, extractOpenAiTokens, extractGeminiTokens, calculateAiCost } from './lib/ai-logger.js';
+import crypto from 'node:crypto';
+import { callerRole as askCallerRole } from './lib/who.js';
 
 // The image's type from its first bytes (JPEG, PNG, WebP, HEIC/HEIF), or null when it isn't one of those.
 export function imageTypeOf(b) {
@@ -153,6 +155,12 @@ Output JSON:
 If not an order ticket: {"items":[],"total_boxes":null,"total_units":null}`;
 
 
+// The owner's iPhone Shortcut ("share a ticket photo") still sends no key (the user, 2026-11-24: "the owner does use
+// the shortcut i think"). Until the key is in his Shortcut, it passes without one, as it did before R3. Open since
+// 2026-11-24 by choice, not because the key is missing. Close it ('' here, then redeploy) right after the key is in
+// his Shortcut and one scan through it has worked (Database hosting plan, R3.6 and its Status line).
+const SHORTCUT_KEYLESS_SINCE = '2026-11-24';
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ success: false, message: 'Method not allowed' });
@@ -161,7 +169,7 @@ export default async function handler(req, res) {
   // Origin check (allow bypass for iOS Shortcut client)
   const origin = req.headers?.['origin'] || req.headers?.['referer'] || '';
   const isShortcut = req.headers?.['x-client'] === 'shortcut' || req.query?.client === 'shortcut';
-  const callerRole = isShortcut ? 'shortcut' : (req.headers?.['x-user-role'] || 'admin');
+  let callerRole = isShortcut ? 'shortcut' : 'unknown';
   const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim()
     || req.headers['x-real-ip']
     || req.socket?.remoteAddress || 'unknown';
@@ -185,6 +193,33 @@ export default async function handler(req, res) {
   // Rate limit
   if (isRateLimited(ip)) {
     return sendError('Too many requests. Please wait a moment.', 429);
+  }
+
+  // Who's calling (R3.4, 2026-11-24): this spends the bakery's AI key, so only a staff or admin sign-in or a driver's
+  // pass, as the database sees the caller's own token. The iOS Shortcut has no sign-in: it passes with the server's
+  // SCAN_SHORTCUT_KEY in an x-shortcut-key header (a wrong key is always refused), or without one while the keyless
+  // route below is open.
+  if (isShortcut) {
+    const want = process.env.SCAN_SHORTCUT_KEY || '';
+    const sent = req.headers?.['x-shortcut-key'];
+    if (sent !== undefined || !SHORTCUT_KEYLESS_SINCE) {
+      const got = String(sent || '');
+      const ok = want.length >= 16 && got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+      if (!ok) return res.status(401).json({ success: false, message: 'Sign in first' });
+    } else {
+      console.warn(`scan-ticket: the Shortcut without its key (keyless route open since ${SHORTCUT_KEYLESS_SINCE})`);
+    }
+  } else {
+    try {
+      const who = await askCallerRole(req);
+      if (!['admin', 'staff', 'driver'].includes(who.role)) {
+        return res.status(401).json({ success: false, message: 'Sign in first' });
+      }
+      callerRole = who.role;
+    } catch (e) {
+      console.error('scan-ticket who:', e.message);
+      return res.status(502).json({ success: false, message: 'Could not check who is calling. Try again.' });
+    }
   }
 
   // Validate API keys

@@ -20,7 +20,7 @@ function vercelRewritesPlugin() {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const url = req.url.split('?')[0];
-        const htmlPages = ['/menu', '/checkout', '/account', '/order-confirmation', '/driver-order', '/admin-dashboard', '/terms', '/privacy', '/refunds', '/product-manager', '/staff', '/wholesale', '/wholesale-portal', '/receipt', '/woo'];
+        const htmlPages = ['/menu', '/checkout', '/account', '/order-confirmation', '/driver-order', '/admin-dashboard', '/terms', '/privacy', '/refunds', '/staff', '/wholesale', '/wholesale-portal', '/receipt', '/woo'];
         if (htmlPages.includes(url)) {
           req.url = url + '.html';
         }
@@ -46,7 +46,6 @@ export default defineConfig({
         privacy: resolve(__dirname, 'privacy.html'),
         refunds: resolve(__dirname, 'refunds.html'),
         account: resolve(__dirname, 'account.html'),
-        productManager: resolve(__dirname, 'product-manager.html'),
         staff: resolve(__dirname, 'staff.html'),
         wholesale: resolve(__dirname, 'wholesale.html'),
         wholesalePortal: resolve(__dirname, 'wholesale-portal.html'),

@@ -25,18 +25,30 @@
     rel="stylesheet" />
 
   <!-- Supabase -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.101.0"></script>
+  <script src="/db-who.js"></script>
   <script>
     (function () {
       const SUPABASE_URL = 'https://db.ceciliabakery.com';
+      window.__SUPABASE_URL = SUPABASE_URL;
       const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
       try {
         if (window.supabase && window.supabase.createClient) {
           window.__supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+          window.__SUPABASE_KEY = SUPABASE_KEY;
         }
       } catch (e) { console.warn('Supabase init failed:', e); }
     })();
   </script>
+
+  <!-- Clerk: only so a signed-in customer's phone can sign up for "your order is ready" (R3.3) -->
+  <script
+    async
+    crossorigin="anonymous"
+    data-clerk-publishable-key="pk_live_Y2xlcmsuY2VjaWxpYWJha2VyeS5jb20k"
+    src="https://clerk.ceciliabakery.com/npm/@clerk/clerk-js@4.73.14/dist/clerk.browser.js"
+    type="text/javascript"
+  ></script>
 
   <style>
     /* ════════════════════════════════════════
@@ -666,28 +678,38 @@
        ════════════════════════════════════════ */
     const sb = window.__supabase;
 
+    // The order is read through the database's website_order() (R3.3): one website order by its whole id, a random
+    // uuid nobody can guess, without the customer's email or phone. It works for guests too, before and after the
+    // rules close (R3.0). Old links carrying only the id's first 8 characters fall back to this tab's last order.
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    async function readOrder(id) {
+      const { data, error } = await sb.rpc('website_order', { p_id: id });
+      if (error) throw error;
+      return data;
+    }
+
     async function loadOrder() {
       const params = new URLSearchParams(window.location.search);
       let orderId = params.get('id');
 
       // Fallback to sessionStorage (set by checkout page)
-      if (!orderId) {
+      if (!orderId || !UUID_RE.test(orderId)) {
         try { orderId = sessionStorage.getItem('cecilia_last_order_id'); } catch (e) {}
       }
 
-      if (!orderId || !sb) {
+      if (!orderId || !UUID_RE.test(orderId) || !sb) {
         showState('error');
         return;
       }
 
       try {
-        const { data, error } = await sb
-          .from('orders')
-          .select('*')
-          .eq('id', orderId)
-          .single();
+        let data = null;
+        for (let attempt = 1; attempt <= 3 && !data; attempt++) {
+          try { data = await readOrder(orderId); } catch (e) { if (attempt === 3) throw e; }
+          if (!data && attempt < 3) await new Promise(r => setTimeout(r, 1500));
+        }
 
-        if (error || !data) {
+        if (!data) {
           showState('error');
           return;
         }
@@ -695,8 +717,8 @@
         renderOrder(data);
         subscribeToUpdates(orderId);
 
-        // Subscribe customer to push notifications for status updates
-        subscribeCustomerToPush(data.clerk_user_id);
+        // A signed-in customer's phone signs up for status updates (guests get none, as before)
+        subscribeCustomerToPush();
 
       } catch (err) {
         console.error('Failed to load order:', err);
@@ -707,8 +729,12 @@
     /* ── Customer push subscription ── */
     const VAPID_PUBLIC_KEY = 'BPK9nQfqIXaf-kc5HHJ5G6trkWxjAX9MzeYwLTUfcnk4jWVYVO6gpzXS-d0tNgGTmHp0ntzYe3xRKT0Ud3t5a3Q';
 
-    async function subscribeCustomerToPush(clerkUserId) {
-      if (!clerkUserId || !sb) return;
+    async function subscribeCustomerToPush() {
+      const session = window.bakeryDb ? await window.bakeryDb.clerkSession() : null;
+      const clerkUserId = session && window.Clerk.user && window.Clerk.user.id;
+      if (!clerkUserId) return;
+      const csb = window.bakeryDb.clerkClient(window.__SUPABASE_URL, window.__SUPABASE_KEY);
+      if (!csb) return;
       if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
       if (Notification.permission === 'denied') return;
 
@@ -741,13 +767,14 @@
 
         // Save to Supabase
         const subJson = sub.toJSON();
-        await sb.from('push_subscriptions').upsert({
-          user_type: 'customer',
-          user_id: clerkUserId,
-          endpoint: subJson.endpoint,
-          p256dh: subJson.keys.p256dh,
-          auth: subJson.keys.auth
-        }, { onConflict: 'user_type,user_id,endpoint' });
+        const { error } = await csb.rpc('save_push_subscription', {
+          p_user_type: 'customer',
+          p_user_id: clerkUserId,
+          p_endpoint: subJson.endpoint,
+          p_p256dh: subJson.keys.p256dh,
+          p_auth: subJson.keys.auth
+        });
+        if (error) throw error;
 
         _log('✅ Customer push subscription saved for', clerkUserId);
       } catch (e) {
@@ -879,53 +906,26 @@
     function subscribeToUpdates(orderId) {
       if (!sb) return;
       _currentOrderId = orderId;
-
-      // Clean up existing channel before resubscribing
-      if (_orderChannel) {
-        sb.removeChannel(_orderChannel);
-        _orderChannel = null;
-      }
-
-      _orderChannel = sb.channel('order-tracker-' + orderId)
-        .on('postgres_changes', {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'orders',
-          filter: 'id=eq.' + orderId
-        }, (payload) => {
-          _log('Order updated in realtime:', payload.new);
-          updateTracker(payload.new.delivery_status);
-          updatePickupTime(payload.new.estimated_pickup_at);
-        })
-        .subscribe((status) => {
-          _log('Realtime subscription status:', status);
-          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            console.warn('Realtime disconnected, reconnecting in 3s...');
-            setTimeout(() => subscribeToUpdates(orderId), 3000);
-          }
-        });
+      // A quiet read every 30 seconds while the page is on screen (R3.3). The database's live updates follow the row
+      // rules, which give a guest's page nothing once they close, so the page asks instead; one small read each time.
+      if (_orderChannel) clearInterval(_orderChannel);
+      _orderChannel = setInterval(refreshOrder, 30000);
     }
 
-    /* ── Reconnect on visibility change (tab switch, phone unlock) ── */
+    async function refreshOrder() {
+      if (!_currentOrderId || document.visibilityState !== 'visible') return;
+      try {
+        const data = await readOrder(_currentOrderId);
+        if (data) {
+          updateTracker(data.delivery_status || 'pending');
+          updatePickupTime(data.estimated_pickup_at);
+        }
+      } catch (e) { console.warn('Order refresh failed:', e); }
+    }
+
+    /* ── Back on screen (tab switch, phone unlock): read the latest at once ── */
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && _currentOrderId && sb) {
-        _log('Tab visible — reconnecting realtime');
-        subscribeToUpdates(_currentOrderId);
-        // Also re-fetch the latest order state in case updates were missed
-        (async () => {
-          try {
-            const { data } = await sb
-              .from('orders')
-              .select('*')
-              .eq('id', _currentOrderId)
-              .single();
-            if (data) {
-              updateTracker(data.delivery_status || 'pending');
-              updatePickupTime(data.estimated_pickup_at);
-            }
-          } catch (e) { console.warn('Re-fetch on visibility failed:', e); }
-        })();
-      }
+      if (document.visibilityState === 'visible' && _currentOrderId) refreshOrder();
     });
 
     /* ═══ INIT ═══ */

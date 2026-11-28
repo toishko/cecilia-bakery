@@ -4,6 +4,7 @@
 // and returns structured order actions with a readback.
 
 import { logAiUsage, extractGeminiTokens, extractOpenAiTokens } from './lib/ai-logger.js';
+import { callerRole as askCallerRole } from './lib/who.js';
 
 // Vercel function config — audio uploads need more time and body size
 module.exports.config = {
@@ -165,7 +166,18 @@ export default async function handler(req, res) {
     return res.status(429).json({ success: false, message: 'Too many requests. Please wait.' });
   }
 
-  const callerRole = req.headers?.['x-user-role'] || 'driver';
+  // Who's calling (R3.4, 2026-11-24): this spends the bakery's AI key, so only a staff or admin sign-in or a driver's
+  // pass, as the database sees the caller's own token; a page's own "x-user-role" no longer counts.
+  let callerRole;
+  try {
+    callerRole = (await askCallerRole(req)).role;
+  } catch (e) {
+    console.error('voice-order who:', e.message);
+    return res.status(502).json({ success: false, message: 'Could not check who is calling. Try again.' });
+  }
+  if (!['admin', 'staff', 'driver'].includes(callerRole)) {
+    return res.status(401).json({ success: false, message: 'Sign in first' });
+  }
   const callerIdentifier = req.headers?.['x-driver-name'] || req.headers?.['x-user-email'] || ip;
   const startOverallTime = Date.now();
 

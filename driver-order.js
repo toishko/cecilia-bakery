@@ -9,30 +9,69 @@ const SUPABASE_URL = 'https://db.ceciliabakery.com';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
 import { subscribeToPush as _subscribeToPush, unsubscribeFromPush } from './push-utils.js';
 
-// ── Push Notification Trigger ──
-// Calls the Edge Function to send push notifications to admins/drivers
-async function triggerPushNotification(type, table, record, old_record) {
-  try {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/send-push-notification`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${SUPABASE_KEY}`
-      },
-      body: JSON.stringify({ type, table, record, old_record })
-    });
-    const result = await res.json();
-    _log('Push notification result:', result);
-  } catch (e) {
-    console.warn('Push notification trigger failed:', e);
+// ── The driver's pass (Rivo, R3.1 of the database rules fix, 2026-11-24) ──
+// The code is checked by /api/driver-sign-in, never here; it hands back a pass the database trusts (12 hours),
+// renewed while the app is open. Every database call sends the pass, never the public key alone: with no pass,
+// the call fails and the app goes back to the code screen instead of quietly asking as nobody.
+const PASS_KEY = 'cecilia_driver_pass';
+function _loadPass() { try { return JSON.parse(localStorage.getItem(PASS_KEY) || 'null'); } catch (e) { return null; } }
+function _savePass(p) { localStorage.setItem(PASS_KEY, JSON.stringify({ pass: p.pass, expires_at: p.expires_at })); }
+function _phoneId() {
+  let id = localStorage.getItem('cecilia_phone_id');
+  if (!id) {
+    id = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2));
+    localStorage.setItem('cecilia_phone_id', id);
   }
+  return id;
 }
+let _renewing = null;
+function renewPass() {
+  if (_renewing) return _renewing;
+  _renewing = (async () => {
+    const p = _loadPass();
+    if (!p || !p.pass) throw new Error('Not signed in');
+    const r = await fetch('/api/driver-sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + p.pass },
+      body: JSON.stringify({ renew: true }),
+    });
+    if (r.status === 401) { passLost(); throw new Error('Signed out'); }
+    if (!r.ok) throw new Error('Pass renewal answered ' + r.status);
+    const data = await r.json();
+    _savePass(data);
+    return data;
+  })().finally(() => { _renewing = null; });
+  return _renewing;
+}
+async function driverPass() {
+  const p = _loadPass();
+  if (!p || !p.pass) throw new Error('Not signed in');
+  const left = Date.parse(p.expires_at) - Date.now();
+  if (left < 2 * 60 * 1000) return (await renewPass()).pass;
+  if (left < 6 * 60 * 60 * 1000) renewPass().catch(e => console.warn('Pass renewal:', e.message));
+  return p.pass;
+}
+// The pass ran out or the driver was made inactive: back to the code screen, saying why.
+function passLost() {
+  localStorage.removeItem(PASS_KEY);
+  localStorage.removeItem('cecilia_driver');
+  if (!currentDriver) return;
+  currentDriver = null;
+  showScreen('login');
+  const errorEl = document.getElementById('login-error');
+  if (errorEl) errorEl.textContent = lang === 'es' ? 'Ingresa tu código otra vez.' : 'Please enter your code again.';
+}
+// While the app is open, keep the pass fresh (on return to the app, and every half hour).
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && currentDriver) driverPass().catch(() => {});
+});
+setInterval(() => { if (currentDriver && document.visibilityState === 'visible') driverPass().catch(() => {}); }, 30 * 60 * 1000);
 
 let sb = null;
 try {
   const supabaseLib = window.supabase;
   if (supabaseLib && supabaseLib.createClient) {
-    sb = supabaseLib.createClient(SUPABASE_URL, SUPABASE_KEY);
+    sb = supabaseLib.createClient(SUPABASE_URL, SUPABASE_KEY, { accessToken: driverPass });
     _log('Supabase client initialized');
   } else {
     console.error('Supabase JS not loaded');
@@ -151,8 +190,15 @@ function showSection(name) {
   const mobileLogo = document.getElementById('mobile-logo');
   const headerBackBtn = document.getElementById('header-back-btn');
 
+  // Leaving the form ends an edit, or the next new order would replace the order being edited
+  if (name !== 'new-order' && driverEditOrderId) {
+    driverEditOrderId = null;
+    driverEditOrderObj = null;
+    orders = [];
+  }
+
   if (name === 'new-order') {
-    initOrderForm();
+    _orderFormReady = initOrderForm();
     footer.style.display = 'flex';
     saleFooter.style.display = 'none';
     document.body.classList.add('immersive-mode');
@@ -225,42 +271,46 @@ async function handleLogin() {
   errorEl.textContent = '';
 
   try {
-    const { data, error } = await sb
-      .from('drivers')
-      .select('*')
-      .ilike('code', code)
-      .single();
+    // The code is checked on the server (R3.1); five wrong codes on this phone and it waits 15 minutes.
+    const resp = await fetch('/api/driver-sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, phone: _phoneId() }),
+    });
+    let result = {};
+    try { result = await resp.json(); } catch (e) { /* not JSON: handled below */ }
 
-    if (error || !data) {
-      failedAttempts++;
-      localStorage.setItem('cecilia_code_attempts', failedAttempts);
-      if (failedAttempts >= 5) {
-        lockoutUntil = Date.now() + 5 * 60 * 1000;
-        localStorage.setItem('cecilia_lockout_until', lockoutUntil);
-        startLockoutTimer();
-      }
-      errorEl.textContent = lang === 'es'
-        ? 'Codigo no reconocido. Intenta de nuevo.'
-        : 'Code not recognized. Try again.';
+    if (resp.status === 429) {
+      lockoutUntil = Date.now() + (result.wait_seconds || 900) * 1000;
+      localStorage.setItem('cecilia_lockout_until', lockoutUntil);
+      startLockoutTimer();
       btn.disabled = false;
       return;
     }
-
-    if (!data.is_active) {
+    if (result.reason === 'inactive') {
       errorEl.textContent = lang === 'es'
         ? 'Esta cuenta ha sido desactivada. Contacta la panaderia.'
         : 'This account has been disabled. Contact the bakery.';
       btn.disabled = false;
       return;
     }
+    if (resp.status === 401 || resp.status === 400) {
+      errorEl.textContent = lang === 'es'
+        ? 'Codigo no reconocido. Intenta de nuevo.'
+        : 'Code not recognized. Try again.';
+      btn.disabled = false;
+      return;
+    }
+    if (!resp.ok || !result.pass || !result.driver) throw new Error('Sign-in answered ' + resp.status);
 
     // Success
     failedAttempts = 0;
     localStorage.setItem('cecilia_code_attempts', '0');
+    _savePass(result);
+    const data = result.driver;
     currentDriver = data;
-    // Store session without the code, with a timestamp for expiry
+    // The session keeps no code (the server never sends it), with a timestamp for expiry
     const sessionData = { ...data };
-    delete sessionData.code;
     sessionData._session_ts = Date.now();
     localStorage.setItem('cecilia_driver', JSON.stringify(sessionData));
     if (data.language) { lang = data.language; localStorage.setItem('cecilia_lang', lang); }
@@ -341,6 +391,7 @@ async function handleLogout() {
 
   currentDriver = null;
   localStorage.removeItem('cecilia_driver');
+  localStorage.removeItem(PASS_KEY);
   document.getElementById('code-input').value = '';
   showScreen('login');
 }
@@ -451,12 +502,23 @@ document.addEventListener('DOMContentLoaded', () => {
     try {
       const parsed = JSON.parse(saved);
       const sessionAge = Date.now() - (parsed._session_ts || 0);
+      const pass = _loadPass();
       if (sessionAge > DRIVER_SESSION_TTL_MS) {
         // Session expired
         localStorage.removeItem('cecilia_driver');
+        localStorage.removeItem(PASS_KEY);
+      } else if (!pass || !pass.pass || Date.parse(pass.expires_at) <= Date.now()) {
+        // Signed in before the pass existed (R3.1), or the pass ran out: the code once more
+        localStorage.removeItem('cecilia_driver');
+        localStorage.removeItem(PASS_KEY);
+        const errorEl = document.getElementById('login-error');
+        if (errorEl) errorEl.textContent = !pass
+          ? (lang === 'es' ? 'La app se actualizó. Ingresa tu código una vez más.' : 'The app was updated. Please enter your code once more.')
+          : (lang === 'es' ? 'Ingresa tu código otra vez.' : 'Please enter your code again.');
       } else {
         currentDriver = parsed;
         enterDashboard();
+        driverPass().catch(() => {});
       }
     } catch (e) { localStorage.removeItem('cecilia_driver'); }
   }
@@ -822,6 +884,8 @@ function getTodayStr() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
+
+let _orderFormReady = Promise.resolve();
 
 async function initOrderForm() {
   await loadDriverProducts();
@@ -2575,8 +2639,11 @@ window.editOrder = async function (orderId) {
     driverEditOrderId = orderId;
     driverEditOrderObj = order;
 
-    // Switch to order form
+    // Switch to order form, and wait for it: it rebuilds itself from orders[0] once the products load
+    orders = [];
     showSection('new-order');
+    await _orderFormReady;
+    if (driverEditOrderId !== orderId) return; // the driver left while it loaded
 
     // Pre-fill header fields (use correct IDs matching the form)
     document.getElementById('field-business').value = order.business_name || '';
@@ -2594,6 +2661,8 @@ window.editOrder = async function (orderId) {
     // Set quantities from saved items
     const items = order.driver_order_items || [];
     items.forEach(item => {
+      // Kept on the order even when the driver has hidden this product from their form
+      orders[0].qty[item.product_key] = item.quantity;
       const input = document.querySelector(`.qty-input[data-key="${item.product_key}"]`);
       if (input) {
         input.value = item.quantity;
@@ -2603,6 +2672,7 @@ window.editOrder = async function (orderId) {
 
     // Save populated data into orders[0] so saveFormToOrder captures it
     saveFormToOrder(0);
+    orders[0].notes = order.notes || '';
 
     // Update footer count
     updateFooterCount();
@@ -5425,7 +5495,7 @@ async function _driverScanTicketFile(file) {
 
     const resp = await fetch('/api/scan-ticket', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + await driverPass() },
       body: JSON.stringify({ image: base64 }),
     });
 
@@ -5969,7 +6039,7 @@ async function _processVoiceAudio() {
 
     const res = await fetch('/api/voice-order', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + await driverPass() },
       body: JSON.stringify({
         audio: base64,
         products,

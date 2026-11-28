@@ -20,6 +20,31 @@ const corsHeaders = (origin: string) => ({
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 })
 
+// 'server' for the server key, 'staff' for a staff or admin sign-in, else 'refused'. The database decides, through
+// my_role() with the caller's own token, so a made-up or expired token is refused there. Until my_role() is installed
+// (R3.3), only the exact server key counts.
+async function whoCalls(req: Request): Promise<'server' | 'staff' | 'refused'> {
+  const m = /^Bearer\s+(\S+)$/i.exec(req.headers.get('authorization') || '')
+  if (!m) return 'refused'
+  const token = m[1]
+  try {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/my_role`, {
+      method: 'POST',
+      headers: { apikey: SUPABASE_SERVICE_KEY, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    if (r.ok) {
+      const role = await r.json()
+      return role === 'server' ? 'server' : (role === 'admin' || role === 'staff') ? 'staff' : 'refused'
+    }
+    if (r.status === 404) return token === SUPABASE_SERVICE_KEY ? 'server' : 'refused'
+    return 'refused'
+  } catch (e) {
+    console.error('who calls:', (e as Error).message)
+    return token === SUPABASE_SERVICE_KEY ? 'server' : 'refused'
+  }
+}
+
 serve(async (req) => {
   const origin = req.headers.get('origin') || ''
 
@@ -29,7 +54,22 @@ serve(async (req) => {
   }
 
   try {
+    // ── Who's calling (R3.4 of the database rules fix, 2026-11-24) ──
+    // The database's own triggers call with the server key, and they're the only callers of everything; a staff or
+    // admin sign-in may send one notice, "Order Edited". Anyone else, including the public key, is refused.
+    const caller = await whoCalls(req)
+    if (caller === 'refused') {
+      return new Response(JSON.stringify({ error: 'not allowed' }), {
+        status: 401, headers: { ...corsHeaders(origin), 'Content-Type': 'application/json' }
+      })
+    }
+
     const raw = await req.json()
+    if (caller !== 'server' && !((raw.table || '') === 'driver_order_items' && (raw.type || '').toUpperCase() === 'UPDATE')) {
+      return new Response(JSON.stringify({ error: 'not allowed' }), {
+        status: 401, headers: { ...corsHeaders(origin), 'Content-Type': 'application/json' }
+      })
+    }
     console.log('Webhook payload received:', JSON.stringify(raw).slice(0, 500))
 
     const type = (raw.type || '').toUpperCase()
@@ -102,8 +142,16 @@ serve(async (req) => {
     //  DRIVER_ORDER_ITEMS TABLE (staff edits)
     // ═══════════════════════════════════
     if (table === 'driver_order_items' && type === 'UPDATE' && record) {
-      const editedBy = record.edited_by || 'Staff'
-      const driverName = record.driver_name || 'a driver'
+      const editedBy = String(record.edited_by || 'Staff').slice(0, 60)
+      // The driver's name from the order itself, not from what the page sent
+      let driverName = 'a driver'
+      if (record.order_id) {
+        const { data: ord } = await sb.from('driver_orders').select('driver_id').eq('id', record.order_id).maybeSingle()
+        if (ord?.driver_id) {
+          const { data: drv } = await sb.from('drivers').select('name').eq('id', ord.driver_id).maybeSingle()
+          if (drv?.name) driverName = drv.name
+        }
+      }
       targets.push({
         user_type: 'admin',
         title: '📝 Order Edited',

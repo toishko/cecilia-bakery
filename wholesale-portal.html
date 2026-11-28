@@ -26,14 +26,15 @@
     rel="stylesheet" />
 
   <!-- Supabase -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.101.0"></script>
+  <script src="/db-who.js"></script>
 
   <!-- Clerk -->
   <script
     async
     crossorigin="anonymous"
-    data-clerk-publishable-key="pk_test_cm9idXN0LXdpbGRjYXQtNzYuY2xlcmsuYWNjb3VudHMuZGV2JA"
-    src="https://robust-wildcat-76.clerk.accounts.dev/npm/@clerk/clerk-js@4.73.14/dist/clerk.browser.js"
+    data-clerk-publishable-key="pk_live_Y2xlcmsuY2VjaWxpYWJha2VyeS5jb20k"
+    src="https://clerk.ceciliabakery.com/npm/@clerk/clerk-js@4.73.14/dist/clerk.browser.js"
     type="text/javascript"
   ></script>
 
@@ -644,10 +645,12 @@
     const SUPABASE_URL = 'https://db.ceciliabakery.com';
     const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
 
+    // The portal sends the signed-in account's own Clerk token on every request (R3.2), so the database shows each
+    // account only its own orders and prices; signed out, a request fails instead of asking as nobody.
     let sb = null;
     try {
-      if (window.supabase && window.supabase.createClient) {
-        sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+      if (window.bakeryDb && window.supabase && window.supabase.createClient) {
+        sb = window.bakeryDb.clerkClient(SUPABASE_URL, SUPABASE_KEY);
       } else {
         console.error('Supabase JS not loaded');
       }
@@ -1259,7 +1262,11 @@
           .maybeSingle();
 
         if (error) {
+          // A failed read isn't "no account" (incident check 1): back to sign-in, saying so
           console.error('Wholesale account lookup error:', error);
+          alert('We couldn\'t reach your account just now. Please check your connection and sign in again.');
+          showState('signin');
+          return;
         }
 
         // 4. Route based on status
