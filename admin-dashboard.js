@@ -9,6 +9,7 @@ const _log = __DEV__ ? console.log.bind(console) : () => {};
 const SUPABASE_URL = 'https://db.ceciliabakery.com';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
 import { subscribeToPush as _subscribeToPush, unsubscribeFromPush } from './push-utils.js';
+import { createPrepList } from './prep-list.js';
 
 let sb = null;
 try {
@@ -2758,6 +2759,23 @@ window.closeInsightsCustomSheet = closeInsightsCustomSheet;
 window.applyCustomPreset = applyCustomPreset;
 window.submitCustomDateRange = submitCustomDateRange;
 
+let _prepList = null;
+function refreshPrepList() {
+  try {
+    if (!_prepList) {
+      const root = document.getElementById('prep-card');
+      if (!root || !sb) return;
+      _prepList = createPrepList({
+        sb, root, adminProducts: ADMIN_PRODUCTS,
+        getLang: () => lang,
+        getDrivers: () => driversCache,
+        ensureDrivers: ensureDriversFor,
+      });
+    }
+    _prepList.refresh();
+  } catch (e) { console.error('Prep list error:', e); }
+}
+
 async function loadInsights(timeframe) {
   if (!timeframe) {
     const activePill = document.querySelector('#insights-pills .insights-pill.active') || document.querySelector('.insights-pill.active');
@@ -2771,6 +2789,10 @@ async function loadInsights(timeframe) {
 
   // Ensure driver names are available for the leaderboard
   if (driversCache.length === 0) await loadDriversCache();
+
+  // Prep list card (top of Insights): its own days and weeks, so it ignores the timeframe pills; re-read at most
+  // every 5 minutes, and re-drawn here so a language switch reaches it.
+  refreshPrepList();
 
   // Format dates strictly as Local Time ISO strings to avoid timezone clipping in Supabase
   function _toLocalISOString(date) {
