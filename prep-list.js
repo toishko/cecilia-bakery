@@ -16,7 +16,12 @@
      the rest go last, under "Other";
    - a weekday's history is the last N of that weekday before the day shown
      and before today (today's pickups are still coming in);
-   - the week view is Monday-Sunday by pickup day, the running week left out.
+   - the bakery is closed on Sundays (Phase 3, D12): the card never shows a
+     closed day, and an order dated a closed day counts as the next open
+     day's (drivers type Sunday evening for Monday). Closed days are one list,
+     CLOSED_WEEKDAYS, below;
+   - the week view is Monday-Saturday by pickup day (Sunday's orders in the
+     Monday after), the running week left out.
 
    The counting functions are pure (no page, no database), so the same code is
    checked on this Mac against the numbers files (evals in Rivo's plan folder).
@@ -33,6 +38,29 @@ export function mondayOf(s) { return addDays(s, -((weekdayOf(s) + 6) % 7)); }
 export function localToday(now = new Date()) {
   const p = n => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
+}
+
+/* ── Closed days (D12, the user, 2026-12-05: "we dont work sunday so everything done on saturday is for monday").
+   The one list of weekdays the bakery is closed (0 = Sunday … 6 = Saturday); to close another day, add it here. ── */
+export const CLOSED_WEEKDAYS = Object.freeze([0]);
+export function isClosed(s) { return CLOSED_WEEKDAYS.includes(weekdayOf(s)); }
+/* The day an order dated `s` is picked up: `s`, or the next open day when `s` is closed (Sunday → Monday). */
+export function openDayOf(s) {
+  let d = s;
+  for (let i = 0; i < 7 && isClosed(d); i++) d = addDays(d, 1);
+  return d;
+}
+/* The next open day after `s` (step 1) or before it (step -1), skipping closed days. */
+export function stepOpenDay(s, step) {
+  let d = addDays(s, step);
+  for (let i = 0; i < 7 && isClosed(d); i++) d = addDays(d, step);
+  return d;
+}
+/* The closed days between two days, in order (Saturday → Monday: [Sunday]). */
+export function closedBetween(a, b) {
+  const out = [];
+  for (let d = addDays(a, 1); d < b; d = addDays(d, 1)) if (isClosed(d)) out.push(d);
+  return out;
 }
 
 /* The middle value; with an even count, the average of the two middle values. */
@@ -137,13 +165,15 @@ export function buildCatalog(adminProducts, b2bRows = []) {
 /* ── Orders → per pickup day, per driver, per product ── */
 /**
  * orders: [{driver_id, pickup_date, status, driver_order_items:[{product_key, product_label, quantity, adjusted_quantity}]}]
- * Returns Map(date → Map(driverId → Map(productKey → qty))).
+ * Returns Map(date → Map(driverId → Map(productKey → qty))), by the day the order is picked up: an order dated a
+ * closed day sits on the next open day, so a driver with a Sunday and a Monday order is one driver that Monday,
+ * with both orders' lines added. No closed day is ever a key.
  */
 export function indexOrders(orders, catalog) {
   const byDate = new Map();
   for (const o of orders) {
     if (!o || o.status === 'archived' || !o.pickup_date) continue;
-    const day = String(o.pickup_date).slice(0, 10);
+    const day = openDayOf(String(o.pickup_date).slice(0, 10));
     if (!byDate.has(day)) byDate.set(day, new Map());
     const drivers = byDate.get(day);
     if (!drivers.has(o.driver_id)) drivers.set(o.driver_id, new Map());
@@ -240,9 +270,11 @@ export function computeDay(byDate, catalog, opts) {
   };
 }
 
-/* The weekly view: Monday-Sunday by pickup day, the last n full weeks before this one. */
+/* The weekly view: Monday-Saturday by pickup day (a closed Sunday's orders are in the Monday after), the last n
+   full weeks before the running one. The running week is the next open day's: on a closed Sunday the week that
+   ended Saturday is complete, and today's orders already count for the Monday ahead. */
 export function computeWeek(byDate, catalog, { today, weeks }) {
-  const thisMonday = mondayOf(today);
+  const thisMonday = mondayOf(openDayOf(today));
   const starts = [];
   for (let i = 1; i <= weeks; i++) starts.push(addDays(thisMonday, -7 * i));
   const totals = starts.map(mon => {
@@ -261,11 +293,14 @@ export function computeWeek(byDate, catalog, { today, weeks }) {
       };
     }).filter(r => r.highest > 0),
   })).filter(s => s.items.length);
-  return { weeks, from: starts[starts.length - 1], to: addDays(starts[0], 6), sections };
+  let to = addDays(starts[0], 6);
+  while (isClosed(to) && to > starts[0]) to = addDays(to, -1); // the week's last open day (Saturday)
+  return { weeks, from: openDayOf(starts[starts.length - 1]), to, sections };
 }
 
 /* The earliest pickup day any view needs: 26 weeks of history before this week, plus a margin. */
-export function earliestNeeded(today, maxWeeks = 26) { return addDays(mondayOf(today), -7 * (maxWeeks + 1)); }
+/* One more day so the Sunday before the earliest Monday is read too (it counts as that Monday's). */
+export function earliestNeeded(today, maxWeeks = 26) { return addDays(mondayOf(today), -7 * (maxWeeks + 1) - 1); }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    The card on screen (Insights, top). Reads only what the admin already reads
@@ -281,7 +316,9 @@ const T = {
     stillComing: 'orders still coming in', pastDay: 'past day: "in" is what was taken',
     product: 'Product', make: 'Make', low: 'Lowest', typ: 'Typical', high: 'Highest', lastWeek: 'Last week',
     inShort: 'in', basisDay: (n, wd, a, b) => `From the last ${n} ${wd} (${a} – ${b})`,
-    basisWeek: (n, a, b) => `The last ${n} full weeks, Monday–Sunday by pickup day (${a} – ${b}). Lowest is the least taken in any of those weeks.`,
+    basisWeek: (n, first, last, a, b) => `The last ${n} full weeks, ${first}–${last} by pickup day (${a} – ${b}). Lowest is the least taken in any of those weeks.`,
+    closed: days => `Closed ${days}`, foldedIn: (closed, open) => `${closed} orders count as ${open}'s`,
+    and: ' and ',
     expected: n => `${n} driver${n === 1 ? '' : 's'} counted`, placed: n => `${n} with an order in`,
     who: "Who's coming", whoSub: 'Make adds up the ticked drivers\' usual order for this weekday. Untick a driver who isn\'t coming, tick one who is.',
     came: (c, n) => `came ${c} of ${n}`, regular: 'regular', orderIn: 'order in', inactive: 'inactive', unknown: 'Driver not found',
@@ -298,7 +335,9 @@ const T = {
     stillComing: 'todavía entran pedidos', pastDay: 'día pasado: "ped." es lo que se llevaron',
     product: 'Producto', make: 'Hacer', low: 'Mínimo', typ: 'Normal', high: 'Máximo', lastWeek: 'Última sem.',
     inShort: 'ped.', basisDay: (n, wd, a, b) => `Según los últimos ${n} ${wd} (${a} – ${b})`,
-    basisWeek: (n, a, b) => `Las últimas ${n} semanas completas, lunes a domingo por día de recogida (${a} – ${b}). Mínimo es lo menos que se llevaron en una de esas semanas.`,
+    basisWeek: (n, first, last, a, b) => `Las últimas ${n} semanas completas, ${first} a ${last} por día de recogida (${a} – ${b}). Mínimo es lo menos que se llevaron en una de esas semanas.`,
+    closed: days => `${days[0].toUpperCase()}${days.slice(1)} cerrado`, foldedIn: (closed, open) => `los pedidos del ${closed} cuentan para el ${open}`,
+    and: ' y ',
     expected: n => `${n} chofer${n === 1 ? '' : 'es'} contado${n === 1 ? '' : 's'}`, placed: n => `${n} con pedido hecho`,
     who: 'Quién viene', whoSub: 'Hacer suma el pedido de siempre de los choferes marcados para este día. Desmarca al que no viene y marca al que sí.',
     came: (c, n) => `vino ${c} de ${n}`, regular: 'fijo', orderIn: 'pedido hecho', inactive: 'inactivo', unknown: 'Chofer no encontrado',
@@ -313,7 +352,12 @@ const WD_PLURAL = {
   en: ['Sundays', 'Mondays', 'Tuesdays', 'Wednesdays', 'Thursdays', 'Fridays', 'Saturdays'],
   es: ['domingos', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábados'],
 };
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const WD_ONE = {
+  en: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+  es: ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'],
+};
+const cap = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+const esc = s =>String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nf = n => Number(n || 0).toLocaleString('en-US');
 const TICKS_KEY = 'cecilia_prep_ticks';
 const FRESH_MS = 5 * 60 * 1000;
@@ -394,7 +438,7 @@ export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, a
   }
 
   async function refresh(force = false) {
-    if (!state.target) state.target = addDays(today(), 1);
+    if (!state.target) state.target = stepOpenDay(today(), 1); // tomorrow, or Monday on a Saturday (D12)
     if (!state.data) render();
     await load(force);
     render();
@@ -414,13 +458,20 @@ export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, a
     return d ? d.is_active !== false : true;
   }
 
+  const dayNames = days => days.map(s => WD_ONE[L()][weekdayOf(s)]).join(t().and);
+
   function relLabel(day) {
-    const d = (parseDay(day) - parseDay(today())) / DAY_MS;
+    const now = today();
+    const d = (parseDay(day) - parseDay(now)) / DAY_MS;
     const tx = t();
     if (d === 0) return `${tx.today} · ${tx.stillComing}`;
-    if (d === 1) return `${tx.tomorrow} · ${tx.prepToday}`;
     if (d === -1) return `${tx.yesterday} · ${tx.pastDay}`;
     if (d < 0) return tx.pastDay;
+    if (day === stepOpenDay(now, 1)) {
+      // The next open day: prepped today, unless today is itself closed (on Sunday, Monday was prepped Saturday)
+      const first = d === 1 ? tx.tomorrow : tx.closed(dayNames(closedBetween(now, day)));
+      return isClosed(now) ? first : `${first} · ${tx.prepToday}`;
+    }
     return '';
   }
 
@@ -517,10 +568,19 @@ export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, a
 
   function basisHtml(view) {
     const tx = t();
-    if (state.mode === 'week') return `<p class="prep-basis">${esc(tx.basisWeek(view.weeks, fmtDate(view.from), fmtDate(view.to)))}</p>`;
+    const closedNote = days => (days.length ? tx.foldedIn(dayNames(days), WD_ONE[L()][weekdayOf(openDayOf(days[0]))]) : '');
+    if (state.mode === 'week') {
+      const wdName = s => WD_ONE[L()][weekdayOf(s)];
+      const text = tx.basisWeek(view.weeks, wdName(view.from), wdName(view.to), fmtDate(view.from), fmtDate(view.to));
+      const closed = closedBetween(view.to, stepOpenDay(view.to, 1)); // the closed days after the week's last open day
+      return `<p class="prep-basis">${esc(text + (closed.length ? ' ' + cap(closedNote(closed)) + '.' : ''))}</p>`;
+    }
     const wd = WD_PLURAL[L()][weekdayOf(state.target)];
     const a = view.days[view.days.length - 1], b = view.days[0];
-    const bits = [tx.basisDay(view.weeks, wd, fmtDate(a), fmtDate(b)), tx.expected(view.expectedDrivers)];
+    const bits = [tx.basisDay(view.weeks, wd, fmtDate(a), fmtDate(b))];
+    const folded = closedBetween(stepOpenDay(state.target, -1), state.target); // Monday: Sunday's orders are in it
+    if (folded.length) bits.push(closedNote(folded));
+    bits.push(tx.expected(view.expectedDrivers));
     if (view.placedDrivers) bits.push(tx.placed(view.placedDrivers));
     return `<p class="prep-basis">${esc(bits.join(' · '))}</p>`;
   }
@@ -585,7 +645,7 @@ export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, a
     if (!b || !root.contains(b)) return;
     if (b.dataset.prepMode) { state.mode = b.dataset.prepMode; render(); }
     else if (b.dataset.prepWeeks) { state.weeks = Number(b.dataset.prepWeeks); render(); }
-    else if (b.dataset.prepStep) { state.target = addDays(state.target, Number(b.dataset.prepStep)); render(); }
+    else if (b.dataset.prepStep) { state.target = stepOpenDay(state.target, Number(b.dataset.prepStep)); render(); } // skips closed days
     else if (b.dataset.prep === 'print') printList();
     else if (b.dataset.prep === 'retry') refresh(true);
     else if (b.dataset.prep === 'reset') { state.ticks.delete(state.target); saveTicks(); render(); }
