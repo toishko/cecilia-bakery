@@ -8,6 +8,7 @@ const _log = __DEV__ ? console.log.bind(console) : () => { };
 const SUPABASE_URL = 'https://db.ceciliabakery.com';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5a3p0cGhwdG55dGJpaHBhdnBhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzM4OTY4NzksImV4cCI6MjA4OTQ3Mjg3OX0.jinnkmJj5tjYmMXPEx0FsbE8qHKU2j6kvv5HyczWr4w';
 import { subscribeToPush as _subscribeToPush, unsubscribeFromPush } from './push-utils.js';
+import { CLOSED_WEEKDAYS, isClosed, nextOpenDays, addDays, parseDay } from './pickup-days.js';
 
 // ── The driver's pass (Rivo, R3.1 of the database rules fix, 2026-11-24) ──
 // The code is checked by /api/driver-sign-in, never here; it hands back a pass the database trusts (12 hours),
@@ -442,6 +443,8 @@ function applyLang() {
     const text = el.getAttribute('data-' + lang);
     if (text) el.textContent = text;
   });
+  // The pickup day's words and the send button (D17)
+  if (orders.length && document.getElementById('day-pick')) { renderDayPick(); setSubmitLabel(); }
 }
 
 /* ═══════════════════════════════════
@@ -755,6 +758,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target === e.currentTarget) closeTimePicker();
   });
   initTimePickerColumns();
+
+  // ── Pickup day: a date from "Other day" (D17) ──
+  document.getElementById('field-date').addEventListener('change', onOtherDateChange);
 });
 
 /* ═══════════════════════════════════
@@ -877,12 +883,208 @@ function createBlankOrder() {
       }
     });
   });
-  return { business: '', date: getTodayStr(), time: '', ref: '', notes: '', qty };
+  // No day filled in: the driver picks the pickup day (D17). todayOk: they answered "yes" to today.
+  return { business: '', date: '', todayOk: false, keptDate: null, time: '', ref: '', notes: '', qty };
 }
 
 function getTodayStr() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+/* ═══════════════════════════════════
+   PICKUP DAY (Bakery weekly minimums plan, Phase 5, D17, 2026-12-06)
+   The form used to fill in today, and 94% of orders were saved on the day
+   they were typed while the driver picked them up the next day. Now no day
+   is filled in: big buttons for the next open days, "Other day" for a
+   calendar, closed days (CLOSED_WEEKDAYS, Sunday) never offered, today only
+   under "Other day" after one question, and no order is sent without a day.
+   ═══════════════════════════════════ */
+const DAY_WORDS = {
+  en: {
+    wd: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    wdShort: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    mon: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    tomorrow: 'Tomorrow', other: 'Other day', pickDate: 'Pick a date', today: 'Today',
+    hint: 'Which day will you pick up this order?',
+    closedNote: names => `Closed ${names}`,
+    forDay: s => `For pickup ${dayLong(s)}`, forToday: s => `For pickup today, ${dayLong(s)}`,
+    askToday: "Today's pickups are already made. Is this for today?",
+    yesToday: 'Yes, today', noToday: 'No, another day',
+    closedDay: names => `We're closed on ${names}. Pick another day.`,
+    pastDay: 'That day has passed. Pick another day.',
+    needDay: n => (n ? `Pick the pickup day for Order ${n}` : 'Pick the pickup day first'),
+    send: s => `Send for ${dayLong(s)}`, sendToday: 'Send for today',
+    sendMany: days => `Send for ${days.map(dayShort).join(' and ')}`, sendDays: n => `Send for ${n} days`,
+    pickupLabel: 'Pickup', and: ' and ',
+  },
+  es: {
+    wd: ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'],
+    wdShort: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
+    mon: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+    tomorrow: 'Mañana', other: 'Otro día', pickDate: 'Elegir fecha', today: 'Hoy',
+    hint: '¿Qué día vas a recoger este pedido?',
+    closedNote: names => `${cap1(names)} cerrado`,
+    forDay: s => `Para recoger el ${dayLong(s)}`, forToday: s => `Para recoger hoy, ${dayLong(s)}`,
+    askToday: 'Los pedidos de hoy ya están hechos. ¿Este pedido es para hoy?',
+    yesToday: 'Sí, para hoy', noToday: 'No, otro día',
+    closedDay: names => `Los ${names} estamos cerrados. Elige otro día.`,
+    pastDay: 'Ese día ya pasó. Elige otro día.',
+    needDay: n => (n ? `Elige el día de recogida del Pedido ${n}` : 'Primero elige el día de recogida'),
+    send: s => `Enviar para el ${dayLong(s)}`, sendToday: 'Enviar para hoy',
+    sendMany: days => `Enviar para el ${days.map(dayShort).join(' y el ')}`, sendDays: n => `Enviar para ${n} días`,
+    pickupLabel: 'Recogida', and: ' y ',
+  },
+};
+const W = () => DAY_WORDS[lang === 'es' ? 'es' : 'en'];
+function cap1(x) { return x ? x[0].toUpperCase() + x.slice(1) : x; }
+function dayBits(s) { const d = new Date(parseDay(s)); return { wd: d.getUTCDay(), m: d.getUTCMonth(), day: d.getUTCDate() }; }
+/* "Tuesday, Dec 8" / "martes 8 de dic." */
+function dayLong(s) {
+  const b = dayBits(s), w = W();
+  return lang === 'es' ? `${w.wd[b.wd]} ${b.day} de ${w.mon[b.m]}.` : `${w.wd[b.wd]}, ${w.mon[b.m]} ${b.day}`;
+}
+/* "Tue, Dec 8" / "mar 8 dic" */
+function dayShort(s) {
+  const b = dayBits(s), w = W();
+  return lang === 'es' ? `${w.wdShort[b.wd]} ${b.day} ${w.mon[b.m]}` : `${w.wdShort[b.wd]}, ${w.mon[b.m]} ${b.day}`;
+}
+/* "Dec 8" / "8 dic" */
+function dayMonth(s) { const b = dayBits(s), w = W(); return lang === 'es' ? `${b.day} ${w.mon[b.m]}` : `${w.mon[b.m]} ${b.day}`; }
+function closedNames(plural) {
+  const w = W(); const names = CLOSED_WEEKDAYS.map(n => w.wd[n] + (plural && lang === 'en' ? 's' : ''));
+  return names.join(w.and);
+}
+
+let dayOtherOpen = false;
+
+function orderHasItems(o) { return !!o && Object.values(o.qty || {}).some(v => (parseInt(v) || 0) > 0); }
+/* A day the order may be sent with: picked, open, not past, and today only after "yes" (or kept from an edit). */
+function dayIsOk(o) {
+  if (!o || !o.date) return false;
+  if (o.keptDate && o.date === o.keptDate) return true; // editing: the day it was saved with stays allowed
+  const today = getTodayStr();
+  if (isClosed(o.date) || o.date < today) return false;
+  return o.date !== today || !!o.todayOk;
+}
+/* The first order (index) with products but no usable day, or -1. */
+function orderMissingDay() { return orders.findIndex(o => orderHasItems(o) && !dayIsOk(o)); }
+
+function setOrderDay(day, todayOk = false) {
+  const o = orders[activeOrderIdx];
+  const input = document.getElementById('field-date');
+  if (input) input.value = day || '';
+  if (o) { o.date = day || ''; o.todayOk = !!todayOk; }
+  document.getElementById('day-field')?.classList.remove('needs-day');
+  if (day) document.querySelector('#app-toast[data-day-ask]')?.remove(); // the "pick the day" message is answered
+  renderDayPick();
+}
+
+function renderDayPick() {
+  const box = document.getElementById('day-pick');
+  if (!box) return;
+  const w = W();
+  const today = getTodayStr();
+  const o = orders[activeOrderIdx];
+  const v = (o && o.date) || document.getElementById('field-date')?.value || '';
+  const chips = nextOpenDays(today, 3);
+  const isOther = !!v && !chips.includes(v);
+  let html = '';
+  chips.forEach((d, i) => {
+    const top = d === addDays(today, 1) ? w.tomorrow : cap1(w.wd[dayBits(d).wd]);
+    const bottom = d === addDays(today, 1) ? dayShort(d) : dayMonth(d);
+    html += `<button type="button" class="day-chip" data-day="${d}" aria-pressed="${v === d}"><b>${top}</b><span>${bottom}</span></button>`;
+  });
+  const otherBottom = isOther ? (v === today ? `${w.today} · ${dayMonth(v)}` : dayShort(v)) : w.pickDate;
+  html += `<button type="button" class="day-chip day-chip-other" id="day-other-btn" aria-pressed="${isOther}" aria-expanded="${isOther || dayOtherOpen}"><b>${w.other}</b><span>${otherBottom}</span></button>`;
+  box.innerHTML = html;
+  box.querySelectorAll('.day-chip[data-day]').forEach(btn => btn.addEventListener('click', () => {
+    dayOtherOpen = false;
+    setOrderDay(btn.dataset.day);
+  }));
+  document.getElementById('day-other-btn').addEventListener('click', openOtherDay);
+
+  const wrap = document.getElementById('day-other-wrap');
+  if (wrap) wrap.hidden = !(isOther || dayOtherOpen);
+  const input = document.getElementById('field-date');
+  if (input) {
+    input.min = (o && o.keptDate && o.keptDate < today) ? o.keptDate : today;
+    if (input.value !== v) input.value = v;
+  }
+
+  const hint = document.getElementById('day-hint');
+  if (hint) {
+    const field = document.getElementById('day-field');
+    if (v && dayIsOk(o || { date: v })) {
+      hint.textContent = v === today ? w.forToday(v) : w.forDay(v);
+      hint.classList.add('is-set');
+    } else {
+      const closedSoon = CLOSED_WEEKDAYS.length && isClosed(addDays(today, 1));
+      hint.textContent = field && field.classList.contains('needs-day') ? w.needDay(0) : w.hint + (closedSoon ? ` · ${w.closedNote(closedNames(false))}` : '');
+      hint.classList.remove('is-set');
+    }
+  }
+}
+
+function openOtherDay() {
+  dayOtherOpen = true;
+  renderDayPick();
+  const input = document.getElementById('field-date');
+  if (!input) return;
+  input.focus({ preventScroll: true });
+  try { if (typeof input.showPicker === 'function') input.showPicker(); } catch (_) { /* the field is on screen to tap */ }
+}
+
+/* A date from the calendar: closed and past days are refused; today asks first. */
+function onOtherDateChange() {
+  const input = document.getElementById('field-date');
+  const v = input ? input.value : '';
+  const w = W();
+  const today = getTodayStr();
+  const o = orders[activeOrderIdx];
+  if (!v) { setOrderDay(''); return; }
+  if (o && o.keptDate && v === o.keptDate) { setOrderDay(v, v === today); return; }
+  if (isClosed(v)) { setOrderDay(''); dayOtherOpen = true; renderDayPick(); showToast(w.closedDay(closedNames(true)), 'error'); return; }
+  if (v < today) { setOrderDay(''); dayOtherOpen = true; renderDayPick(); showToast(w.pastDay, 'error'); return; }
+  if (v === today) {
+    showAppConfirm(w.askToday, () => { dayOtherOpen = false; setOrderDay(today, true); }, {
+      yes: w.yesToday, no: w.noToday, danger: false,
+      onCancel: () => { setOrderDay(''); dayOtherOpen = true; renderDayPick(); },
+    });
+    return;
+  }
+  dayOtherOpen = false;
+  setOrderDay(v);
+}
+
+/* Show the missing day: switch to that order, mark the field, say it. */
+function askForDay(idx) {
+  if (idx !== activeOrderIdx) switchOrder(idx);
+  const o = orders[idx];
+  if (o && o.date && !dayIsOk(o)) { o.date = ''; o.todayOk = false; const inp = document.getElementById('field-date'); if (inp) inp.value = ''; }
+  const field = document.getElementById('day-field');
+  if (field) {
+    field.classList.add('needs-day');
+    field.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+  renderDayPick();
+  showToast(W().needDay(orders.length > 1 ? idx + 1 : 0), 'error');
+  document.getElementById('app-toast')?.setAttribute('data-day-ask', '');
+}
+
+/* The send button names the day: "Send for Tuesday, Dec 8". */
+function setSubmitLabel() {
+  const btn = document.getElementById('summary-submit');
+  if (!btn || btn.disabled) return;
+  const w = W();
+  const today = getTodayStr();
+  const days = [...new Set(orders.filter(orderHasItems).map(o => o.date).filter(Boolean))].sort();
+  let label;
+  if (days.length === 1) label = days[0] === today ? w.sendToday : w.send(days[0]);
+  else if (days.length === 2) label = w.sendMany(days);
+  else if (days.length > 2) label = w.sendDays(days.length);
+  else label = lang === 'es' ? 'Enviar' : 'Send';
+  btn.textContent = label;
 }
 
 let _orderFormReady = Promise.resolve();
@@ -994,7 +1196,7 @@ function removeOrder(idx) {
 /* ═══════════════════════════════════
    IN-APP CONFIRMATION MODAL
    ═══════════════════════════════════ */
-function showAppConfirm(message, onConfirm) {
+function showAppConfirm(message, onConfirm, opts = {}) {
   // Remove existing
   let existing = document.getElementById('app-confirm-overlay');
   if (existing) existing.remove();
@@ -1013,21 +1215,21 @@ function showAppConfirm(message, onConfirm) {
       </div>
       <p class="app-confirm-message">${message}</p>
       <div class="app-confirm-actions">
-        <button class="app-confirm-cancel" id="app-confirm-cancel">${lang === 'es' ? 'Cancelar' : 'Cancel'}</button>
-        <button class="app-confirm-yes" id="app-confirm-yes">${lang === 'es' ? 'Sí, eliminar' : 'Yes, remove'}</button>
+        <button class="app-confirm-cancel" id="app-confirm-cancel">${opts.no || (lang === 'es' ? 'Cancelar' : 'Cancel')}</button>
+        <button class="app-confirm-yes" id="app-confirm-yes">${opts.yes || (lang === 'es' ? 'Sí, eliminar' : 'Yes, remove')}</button>
       </div>
     </div>
   `;
   document.body.appendChild(overlay);
   requestAnimationFrame(() => overlay.classList.add('open'));
 
-  overlay.querySelector('#app-confirm-cancel').addEventListener('click', () => hideAppConfirm());
+  overlay.querySelector('#app-confirm-cancel').addEventListener('click', () => { hideAppConfirm(); if (opts.onCancel) opts.onCancel(); });
   overlay.querySelector('#app-confirm-yes').addEventListener('click', () => {
     hideAppConfirm();
     if (onConfirm) onConfirm();
   });
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) hideAppConfirm();
+    if (e.target === overlay) { hideAppConfirm(); if (opts.onCancel) opts.onCancel(); }
   });
 }
 
@@ -1056,6 +1258,9 @@ function loadOrderToForm(idx) {
   if (!o) return;
   document.getElementById('field-business').value = o.business;
   document.getElementById('field-date').value = o.date;
+  dayOtherOpen = false;
+  document.getElementById('day-field')?.classList.remove('needs-day');
+  renderDayPick();
   document.getElementById('field-time').value = o.time;
   // Update the display text
   updateTimeDisplay(o.time);
@@ -1473,6 +1678,8 @@ function openSummary() {
   if (window._swipeDismissCooldown) return;
   try {
     saveFormToOrder(activeOrderIdx);
+    const missing = orderMissingDay();
+    if (missing >= 0) { askForDay(missing); return; }
     summaryIdx = 0;
     renderSummaryOrder(0);
     document.getElementById('summary-overlay').classList.add('open');
@@ -1482,6 +1689,7 @@ function openSummary() {
     document.body.style.left = '0';
     document.body.style.right = '0';
     applyLang();
+    setSubmitLabel();
   } catch(e) {
     console.error('[openSummary] Error:', e);
   }
@@ -1517,7 +1725,7 @@ function renderSummaryOrder(idx) {
   if (o.business || o.date || o.time || o.ref) {
     html += '<div class="summary-meta">';
     if (o.business) html += `<div><strong>${lang === 'es' ? 'Negocio' : 'Business'}:</strong> ${o.business}</div>`;
-    if (o.date) html += `<div><strong>${lang === 'es' ? 'Fecha' : 'Date'}:</strong> ${o.date}</div>`;
+    if (o.date) html += `<div><strong>${W().pickupLabel}:</strong> ${o.date === getTodayStr() ? W().today + ', ' : ''}${dayLong(o.date)}</div>`;
     if (o.time) html += `<div><strong>${lang === 'es' ? 'Hora' : 'Time'}:</strong> ${o.time}</div>`;
     if (o.ref) html += `<div><strong>${lang === 'es' ? 'Ref' : 'Ref'}:</strong> ${o.ref}</div>`;
     html += '</div>';
@@ -1594,6 +1802,8 @@ async function submitAllOrders() {
   orders[summaryIdx].notes = document.getElementById('summary-notes').value;
 
   const submitBtn = document.getElementById('summary-submit');
+  const missingDay = orderMissingDay();
+  if (missingDay >= 0) { closeSummary(); askForDay(missingDay); return; }
   submitBtn.disabled = true;
   submitBtn.textContent = lang === 'es' ? 'Enviando...' : 'Submitting...';
 
@@ -1653,7 +1863,7 @@ async function submitAllOrders() {
 
       await sb.from('driver_orders').update({
         business_name: o0.business || null,
-        pickup_date: o0.date || null,
+        pickup_date: o0.date, // checked above: every order with products has a day (D17)
         pickup_time: o0.time || null,
         driver_ref: o0.ref || null,
         notes: o0.notes || null,
@@ -1690,7 +1900,7 @@ async function submitAllOrders() {
           driver_id: currentDriver.id,
           batch_id: editBatchId,
           business_name: o.business || null,
-          pickup_date: o.date || null,
+          pickup_date: o.date,
           pickup_time: o.time || null,
           driver_ref: o.ref || null,
           notes: o.notes || null,
@@ -1765,7 +1975,7 @@ async function submitAllOrders() {
         driver_id: currentDriver.id,
         batch_id: batchId,
         business_name: o.business || null,
-        pickup_date: o.date || null,
+        pickup_date: o.date,
         pickup_time: o.time || null,
         driver_ref: o.ref || null,
         notes: o.notes || null,
@@ -1834,7 +2044,7 @@ async function submitAllOrders() {
   }
 
   submitBtn.disabled = false;
-  submitBtn.textContent = lang === 'es' ? 'Enviar Todos los Pedidos' : 'Submit All Orders';
+  setSubmitLabel();
 }
 
 function showConfirmation() {
@@ -2673,6 +2883,9 @@ window.editOrder = async function (orderId) {
     // Save populated data into orders[0] so saveFormToOrder captures it
     saveFormToOrder(0);
     orders[0].notes = order.notes || '';
+    orders[0].keptDate = order.pickup_date || null; // a day already saved stays allowed while editing (D17)
+    orders[0].todayOk = !!order.pickup_date;
+    renderDayPick();
 
     // Update footer count
     updateFooterCount();

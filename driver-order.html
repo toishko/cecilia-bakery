@@ -394,11 +394,16 @@
             <input type="text" id="field-business" data-en-placeholder="Where is this order going?"
               data-es-placeholder="¿A dónde va este pedido?" placeholder="Where is this order going?">
           </div>
-          <div class="form-field">
-            <label data-en="Date" data-es="Fecha">Date</label>
-            <input type="date" id="field-date">
+          <!-- Pickup day: no day filled in, the driver picks it (Bakery weekly minimums plan, Phase 5, D17) -->
+          <div class="form-field full day-field" id="day-field">
+            <label id="day-label" data-en="Pickup day" data-es="Día de recogida">Pickup day</label>
+            <div class="day-pick" id="day-pick" role="group" aria-labelledby="day-label"></div>
+            <div class="day-other-wrap" id="day-other-wrap" hidden>
+              <input type="date" id="field-date" aria-labelledby="day-label">
+            </div>
+            <p class="day-hint" id="day-hint" aria-live="polite"></p>
           </div>
-          <div class="form-field">
+          <div class="form-field full">
             <label data-en="Time" data-es="Hora">Time</label>
             <div class="time-display" id="field-time-display">
               <span id="field-time-text" data-en-placeholder="Select time" data-es-placeholder="Seleccionar hora">Select
@@ -601,8 +606,7 @@
       </div>
       <div class="summary-actions">
         <button class="btn-back" id="summary-back" data-en="Go Back" data-es="Regresar">Go Back</button>
-        <button class="btn-submit" id="summary-submit" data-en="Submit All Orders"
-          data-es="Enviar Todos los Pedidos">Submit All Orders</button>
+        <button class="btn-submit" id="summary-submit">Send</button>
       </div>
     </div>
   </div>

@@ -4459,6 +4459,10 @@ body.batch-mode-active .bottom-nav {
   .prep-table td{font-size:.78rem;padding:8px 4px}
   .prep-make b{min-width:40px;padding:3px 6px;font-size:.88rem}
 }
+/* Narrow phones: the "N ordered" label under Make may break onto two lines, so the table fits its box (Phase 5) */
+@media (max-width:385px){
+  .prep-make small{white-space:normal;line-height:1.15}
+}
 #prep-print-root{display:none}
 
 /* Printing the prep list: only the list, black on white, for the kitchen */

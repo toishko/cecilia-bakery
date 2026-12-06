@@ -27,41 +27,14 @@
    checked on this Mac against the numbers files (evals in Rivo's plan folder).
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const DAY_MS = 86400000;
-
-/* ── Dates as 'YYYY-MM-DD' strings, counted in UTC so clock changes never shift a day ── */
-export function parseDay(s) { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d); }
-export function fmtDay(t) { return new Date(t).toISOString().slice(0, 10); }
-export function addDays(s, n) { return fmtDay(parseDay(s) + n * DAY_MS); }
-export function weekdayOf(s) { return new Date(parseDay(s)).getUTCDay(); } // 0 = Sunday
-export function mondayOf(s) { return addDays(s, -((weekdayOf(s) + 6) % 7)); }
-export function localToday(now = new Date()) {
-  const p = n => String(n).padStart(2, '0');
-  return `${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}`;
-}
-
-/* ── Closed days (D12, the user, 2026-12-05: "we dont work sunday so everything done on saturday is for monday").
-   The one list of weekdays the bakery is closed (0 = Sunday … 6 = Saturday); to close another day, add it here. ── */
-export const CLOSED_WEEKDAYS = Object.freeze([0]);
-export function isClosed(s) { return CLOSED_WEEKDAYS.includes(weekdayOf(s)); }
-/* The day an order dated `s` is picked up: `s`, or the next open day when `s` is closed (Sunday → Monday). */
-export function openDayOf(s) {
-  let d = s;
-  for (let i = 0; i < 7 && isClosed(d); i++) d = addDays(d, 1);
-  return d;
-}
-/* The next open day after `s` (step 1) or before it (step -1), skipping closed days. */
-export function stepOpenDay(s, step) {
-  let d = addDays(s, step);
-  for (let i = 0; i < 7 && isClosed(d); i++) d = addDays(d, step);
-  return d;
-}
-/* The closed days between two days, in order (Saturday → Monday: [Sunday]). */
-export function closedBetween(a, b) {
-  const out = [];
-  for (let d = addDays(a, 1); d < b; d = addDays(d, 1)) if (isClosed(d)) out.push(d);
-  return out;
-}
+import {
+  DAY_MS, parseDay, fmtDay, addDays, weekdayOf, mondayOf, localToday,
+  CLOSED_WEEKDAYS, isClosed, openDayOf, stepOpenDay, closedBetween,
+} from './pickup-days.js';
+import { DRIVER_DAYS } from './prep-driver-days.js';
+// The date helpers and closed days live in pickup-days.js (shared with the driver form); kept exported from here
+// for the checks that import this file.
+export { parseDay, fmtDay, addDays, weekdayOf, mondayOf, localToday, CLOSED_WEEKDAYS, isClosed, openDayOf, stepOpenDay, closedBetween };
 
 /* The middle value; with an even count, the average of the two middle values. */
 export function median(vals) {
@@ -162,6 +135,36 @@ export function buildCatalog(adminProducts, b2bRows = []) {
   return { sections, canon, item: k => byKey.get(k) };
 }
 
+/* ── The day an order is really for (Phase 5, D18) ──
+   Before the driver form asked for the day (D17), it filled in today, so most old orders carry the day they were
+   typed. With the owner's list of each driver's pickup days (prep-driver-days.js), such an order moves to the
+   driver's next pickup day after it. Kept as dated: orders dated ahead, orders created once the form was fixed,
+   drivers not on the list or marked 'same-day', and every order while the list is empty. */
+const WD_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+function weekdayNum(x) {
+  if (typeof x === 'number') return x;
+  return WD_KEYS.indexOf(String(x).trim().toLowerCase().slice(0, 3));
+}
+export function realDayOf(o, driverDays = DRIVER_DAYS) {
+  const dated = String(o.pickup_date).slice(0, 10);
+  const rule = driverDays && driverDays.drivers ? driverDays.drivers[o.driver_id] : null;
+  if (!Array.isArray(rule) || !rule.length || !o.created_at) return dated;
+  const created = new Date(o.created_at);
+  if (driverDays.formFixedAt && created >= new Date(driverDays.formFixedAt)) return dated; // the new form: a real day
+  if (localToday(created) !== dated) return dated; // dated ahead (or by the office): the driver's own day
+  const days = rule.map(weekdayNum).filter(n => n >= 0 && n <= 6);
+  for (let i = 1; i <= 7; i++) {
+    const d = addDays(dated, i);
+    if (days.includes(weekdayOf(d)) && !isClosed(d)) return d;
+  }
+  return dated;
+}
+/* Whether any order can move (a driver on the list): the card then reads a week further back, since an old order
+   can move up to 7 days forward into the first day it counts. */
+export function driverDaysActive(driverDays = DRIVER_DAYS) {
+  return !!(driverDays && driverDays.drivers && Object.values(driverDays.drivers).some(r => Array.isArray(r) && r.length));
+}
+
 /* ── Orders → per pickup day, per driver, per product ── */
 /**
  * orders: [{driver_id, pickup_date, status, driver_order_items:[{product_key, product_label, quantity, adjusted_quantity}]}]
@@ -169,11 +172,11 @@ export function buildCatalog(adminProducts, b2bRows = []) {
  * closed day sits on the next open day, so a driver with a Sunday and a Monday order is one driver that Monday,
  * with both orders' lines added. No closed day is ever a key.
  */
-export function indexOrders(orders, catalog) {
+export function indexOrders(orders, catalog, driverDays = DRIVER_DAYS) {
   const byDate = new Map();
   for (const o of orders) {
     if (!o || o.status === 'archived' || !o.pickup_date) continue;
-    const day = openDayOf(String(o.pickup_date).slice(0, 10));
+    const day = openDayOf(realDayOf(o, driverDays));
     if (!byDate.has(day)) byDate.set(day, new Map());
     const drivers = byDate.get(day);
     if (!drivers.has(o.driver_id)) drivers.set(o.driver_id, new Map());
@@ -391,12 +394,12 @@ export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, a
   }
 
   async function fetchOnce() {
-    const since = earliestNeeded(today());
+    const since = driverDaysActive() ? addDays(earliestNeeded(today()), -7) : earliestNeeded(today());
     const PAGE = 500;
     const orders = [];
     for (let from = 0; ; from += PAGE) {
       const { data, error } = await sb.from('driver_orders')
-        .select('id, driver_id, pickup_date, status, driver_order_items(product_key, product_label, quantity, adjusted_quantity)')
+        .select('id, driver_id, pickup_date, status, created_at, driver_order_items(product_key, product_label, quantity, adjusted_quantity)')
         .gte('pickup_date', since).neq('status', 'archived')
         .order('pickup_date', { ascending: true }).order('id', { ascending: true })
         .range(from, from + PAGE - 1);
@@ -533,7 +536,7 @@ export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, a
     const body = view.sections.map(sec => {
       const rows = sec.items.map(r => day
         ? `<tr${r.make ? '' : ' class="prep-zero"'}><th scope="row">${esc(r[lg])}</th>
-             <td class="prep-num prep-make"><b>${nf(r.make)}</b>${r.placed ? `<small>${nf(r.placed)} ${tx.inShort}</small>` : ''}</td>
+             <td class="prep-num prep-make"><b>${nf(r.make)}</b>${r.placed ? `<small>${nf(r.placed)} <span>${tx.inShort}</span></small>` : ''}</td>
              <td class="prep-num">${nf(r.lowest)}</td><td class="prep-num">${nf(r.typical)}</td><td class="prep-num">${nf(r.highest)}</td></tr>`
         : `<tr><th scope="row">${esc(r[lg])}</th>
              <td class="prep-num prep-make"><b>${nf(r.lowest)}</b></td>

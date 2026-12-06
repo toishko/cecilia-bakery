@@ -9343,7 +9343,9 @@ function _noCreateBlankOrder() {
       }
     });
   });
-  return { business: '', date: _noGetTodayStr(), time: '', ref: '', notes: '', qty, scanData: null };
+  // No day filled in: the office picks the pickup day, so an order is never saved on today by accident
+  // (Bakery weekly minimums plan, Phase 5, D17)
+  return { business: '', date: '', time: '', ref: '', notes: '', qty, scanData: null };
 }
 
 // Map B2B tag_en values to hardcoded section keys
@@ -10439,8 +10441,23 @@ function _noHandleSearch() {
 }
 
 /* ── SUMMARY ── */
+/* The first order with products but no pickup day (D17): it can't be sent until the day is picked. */
+function _noOrderMissingDay() {
+  return adminNoOrders.findIndex(o => !o.date && Object.values(o.qty || {}).some(v => (parseInt(v) || 0) > 0));
+}
+function _noAskForDay(idx) {
+  if (idx !== adminNoActiveOrderIdx && typeof _noSwitchOrder === 'function') _noSwitchOrder(idx);
+  const dEl = document.getElementById('field-date');
+  showToast(lang === 'es'
+    ? `Elige el día de recogida del pedido ${idx + 1}`
+    : `Pick the pickup day for order ${idx + 1}`, 'warning');
+  if (dEl) { dEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); dEl.focus(); }
+}
+
 function _noOpenSummary() {
   _noSaveFormToOrder(adminNoActiveOrderIdx);
+  const missing = _noOrderMissingDay();
+  if (missing >= 0) { _noAskForDay(missing); return; }
   adminNoSummaryIdx = 0;
   _noRenderSummaryOrder(0);
   const overlay = document.getElementById('summary-overlay');
@@ -10591,6 +10608,13 @@ async function _noSubmitAllOrders() {
   try {
     if (!adminNoSelectedDriverId) {
       throw new Error('No driver selected. Please go back and select a driver.');
+    }
+    const missingDay = _noOrderMissingDay();
+    if (missingDay >= 0) {
+      _noCloseSummary();
+      _noAskForDay(missingDay);
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Submit All Orders'; }
+      return;
     }
 
     const batchId = crypto.randomUUID();
