@@ -9326,6 +9326,13 @@ let adminNoProductsLoaded = false;
 
 function _noL(obj) { return obj[lang] || obj.en; }
 
+/* How "New order" for a driver fills in the pickup day (Bakery weekly minimums plan, Phase 5, D22).
+   'today': filled in with today, as before: the owner enters orders here with the ticket scanner after the pickup
+            (the user, 2026-12-06: "he most likely already picked those up"), so today is the right day.
+   'none':  nothing filled in; the office picks the day before it can continue (the drivers' form rule, D17).
+   Not settled: the user is asking the owner. Change this one word to switch. */
+const ADMIN_ORDER_DAY = 'today';
+
 function _noGetTodayStr() {
   const d = new Date();
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
@@ -9343,9 +9350,7 @@ function _noCreateBlankOrder() {
       }
     });
   });
-  // No day filled in: the office picks the pickup day, so an order is never saved on today by accident
-  // (Bakery weekly minimums plan, Phase 5, D17)
-  return { business: '', date: '', time: '', ref: '', notes: '', qty, scanData: null };
+  return { business: '', date: ADMIN_ORDER_DAY === 'today' ? _noGetTodayStr() : '', time: '', ref: '', notes: '', qty, scanData: null };
 }
 
 // Map B2B tag_en values to hardcoded section keys

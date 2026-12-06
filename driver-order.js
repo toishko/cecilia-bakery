@@ -958,11 +958,20 @@ function closedNames(plural) {
 
 let dayOtherOpen = false;
 
+/* A ticket scan in this app (Bakery weekly minimums plan, Phase 5, D22). The ticket is the bakery's sheet of what
+   was taken, so the order is for today (the user, 2026-12-06, about the owner's scanner entries).
+   'today': a scan picks today for that order when no day is picked yet: no question, nothing blocked (even on a
+            closed day; the prep list counts a Sunday as Monday's). The driver can still change it.
+   'ask':   a scan only fills the products; the day is picked like any order (D17).
+   Not settled: the user is asking the owner. Change this one word to switch. */
+const SCAN_DAY = 'today';
+
 function orderHasItems(o) { return !!o && Object.values(o.qty || {}).some(v => (parseInt(v) || 0) > 0); }
 /* A day the order may be sent with: picked, open, not past, and today only after "yes" (or kept from an edit). */
 function dayIsOk(o) {
   if (!o || !o.date) return false;
   if (o.keptDate && o.date === o.keptDate) return true; // editing: the day it was saved with stays allowed
+  if (o.scanDay && o.date === o.scanDay) return true;   // today, picked by a ticket scan (SCAN_DAY)
   const today = getTodayStr();
   if (isClosed(o.date) || o.date < today) return false;
   return o.date !== today || !!o.todayOk;
@@ -5756,6 +5765,11 @@ async function _driverScanTicketFile(file) {
       }
       if (!item.confident) uncertain++;
     });
+
+    // A scanned ticket is what was taken: today, unless a day is already picked (SCAN_DAY, D22)
+    if (SCAN_DAY === 'today' && filled > 0 && !order.date) {
+      order.date = getTodayStr(); order.todayOk = true; order.scanDay = order.date;
+    }
 
     // Reload form from data
     loadOrderToForm(activeOrderIdx);
