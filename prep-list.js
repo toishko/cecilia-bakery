@@ -364,7 +364,7 @@ const FRESH_MS = 5 * 60 * 1000;
 
 export function createPrepList({ sb, root, getLang, getDrivers, ensureDrivers, adminProducts, now = () => new Date() }) {
   const state = {
-    mode: 'day', weeks: 12, target: null, data: null, readAt: 0, loading: null, error: null,
+    mode: 'day', weeks: 4, target: null, data: null, readAt: 0, loading: null, error: null,
     ticks: loadTicks(),
   };
   const L = () => (getLang() === 'es' ? 'es' : 'en');
