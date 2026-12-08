@@ -1002,29 +1002,67 @@ i.icon[data-lucide],i.icon>svg,.icon svg{display:inline-block;width:1.1em;height
   font-size:.85rem;color:var(--tx-muted);font-style:italic}
 .order-detail-notes strong{display:block;margin-bottom:4px;font-style:normal;color:var(--tx)}
 
-/* ── Balance Breakdown Modal ── */
+/* ── "Mi cuenta": the balance, order by order (a bottom sheet like the order detail) ── */
 .balance-modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;
-  display:none;align-items:center;justify-content:center}
+  display:none;align-items:flex-end;justify-content:center}
 .balance-modal-overlay.open{display:flex}
-.balance-modal{background:var(--bg-card,#fff);border-radius:16px;width:92%;
-  max-width:500px;max-height:80vh;overflow-y:auto;animation:scaleIn .25s ease}
-@keyframes scaleIn{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}
-.balance-modal-header{display:flex;justify-content:space-between;align-items:center;
-  padding:18px 20px;border-bottom:1px solid var(--bd)}
-.balance-modal-header h3{font-size:1.1rem;font-weight:700;font-family:'Cormorant Garamond',serif;color:var(--tx);margin:0}
-.balance-modal-close{background:none;border:none;cursor:pointer;padding:4px;color:var(--tx)}
-.balance-modal-total{padding:16px 20px;text-align:center;
-  font-size:2rem;font-weight:700;font-family:'Cormorant Garamond',serif}
-.balance-modal-list{padding:0 20px 20px}
-.balance-item{display:flex;justify-content:space-between;align-items:center;
-  padding:12px 0;border-bottom:1px solid var(--bd)}
+.balance-modal-overlay.open .balance-modal{animation:slideUp .3s ease}
+.balance-modal{background:var(--bg-card,#fff);border-radius:20px 20px 0 0;width:100%;
+  max-width:600px;max-height:85vh;overflow-y:auto;overflow-x:hidden;
+  padding-bottom:env(safe-area-inset-bottom,0)}
+.balance-modal .order-detail-back{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
+.balance-modal-total{padding:18px 18px 14px;text-align:center;border-bottom:1px solid var(--bd)}
+.account-total-label{font-size:.82rem;color:var(--tx-muted)}
+.account-total-amount{font-size:2.2rem;line-height:1.1;margin:2px 0 4px}
+.account-total-sum{font-size:.8rem;color:var(--tx-muted)}
+[data-theme="dark"] .account-total-amount.red{color:#e88a82}
+[data-theme="dark"] .account-total-amount.yellow{color:#f0c050}
+[data-theme="dark"] .account-total-amount.green{color:#6fcf97}
+.balance-modal-list-title{font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.5px;
+  color:var(--tx-muted);padding:14px 18px 4px}
+.balance-modal-list{padding:0 18px 4px}
+.balance-item{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;
+  padding:12px 0;border:none;border-bottom:1px solid var(--bd);background:none;text-align:left;
+  font-family:inherit;color:inherit;cursor:pointer;min-height:44px}
 .balance-item:last-child{border-bottom:none}
-.balance-item-info{flex:1}
+.balance-item:active{background:rgba(200,16,46,.03)}
+.balance-item-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .balance-item-biz{font-weight:600;font-size:.92rem;color:var(--tx)}
-.balance-item-date{font-size:.78rem;color:var(--tx-faint)}
+.balance-item-date{font-size:.8rem;color:var(--tx-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .balance-item-detail{font-size:.78rem;color:var(--tx-muted)}
-.balance-item-remaining{font-weight:700;font-size:1rem;color:#c0392b}
-.balance-empty{text-align:center;padding:30px 0;color:var(--tx-faint);font-size:.9rem}
+.balance-item-info .paid-left-bar{margin-top:4px;max-width:180px}
+.balance-item-right{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex-shrink:0}
+.balance-item-remaining{font-weight:700;font-size:1.02rem;color:var(--red)}
+.balance-item-left-label{font-size:.7rem;color:var(--tx-muted);margin-top:-3px}
+[data-theme="dark"] .balance-item-remaining{color:#e88a82}
+.balance-empty{text-align:center;padding:30px 0;color:var(--tx-muted);font-size:.9rem}
+.account-retry{display:block;margin:12px auto 0;padding:10px 18px;min-height:44px;border-radius:10px;
+  border:1px solid var(--bd);background:var(--bg-card);color:var(--tx);font-family:inherit;font-size:.85rem;cursor:pointer}
+.balance-modal-note{font-size:.78rem;color:var(--tx-muted);padding:6px 18px 0;margin:0;text-align:center}
+.balance-modal-note.warn{color:var(--red)}
+[data-theme="dark"] .balance-modal-note.warn{color:#e88a82}
+.balance-modal-actions{padding:12px 18px 18px;text-align:center}
+.account-orders-btn{padding:10px 20px;min-height:44px;border-radius:10px;border:1px solid var(--bd);
+  background:var(--bg-card);color:var(--tx);font-family:inherit;font-size:.85rem;font-weight:600;cursor:pointer}
+.account-orders-btn:hover{border-color:var(--red);color:var(--red)}
+
+/* ── Paid / Left on a partial order (cards, order detail, Mi cuenta) ── */
+.paid-left{margin-top:6px}
+.paid-left-bar{display:block;height:4px;border-radius:2px;background:rgba(200,155,42,.22);overflow:hidden}
+.paid-left-bar > span{display:block;height:100%;border-radius:2px;background:var(--green)}
+.paid-left-text{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:4px;font-size:.74rem;color:var(--tx-muted)}
+.paid-left-text b{font-weight:700;color:var(--tx)}
+.paid-left-text .paid-left-left b{color:var(--red)}
+[data-theme="dark"] .paid-left-bar{background:rgba(240,192,80,.2)}
+[data-theme="dark"] .paid-left-bar > span{background:#6fcf97}
+[data-theme="dark"] .paid-left-text .paid-left-left b{color:#e88a82}
+.order-detail-money-row{display:flex;justify-content:space-between;padding:4px 0;font-size:.88rem;color:var(--tx-muted)}
+.order-detail-paid{margin-top:6px;padding-top:6px;border-top:1px dashed var(--bd)}
+.order-detail-paid .order-detail-money-row span:last-child{font-weight:700;color:var(--tx)}
+.order-detail-money-row.left span{font-weight:700;color:var(--tx)}
+.order-detail-money-row.left span:last-child{color:var(--red)}
+[data-theme="dark"] .order-detail-money-row.left span:last-child{color:#e88a82}
+.order-detail-paid .paid-left-bar{margin-top:6px}
 
 /* ── Edit indicators ── */
 .edit-indicator{display:inline-flex;align-items:center;gap:4px;font-size:.7rem;font-weight:600;
@@ -1052,7 +1090,7 @@ i.icon[data-lucide],i.icon>svg,.icon svg{display:inline-block;width:1.1em;height
 /* ── Responsive: mobile ── */
 @media (max-width:480px){
   .order-detail-modal{max-height:90vh;border-radius:16px 16px 0 0}
-  .balance-modal{width:96%;max-height:85vh}
+  .balance-modal{max-height:90vh;border-radius:16px 16px 0 0}
 }
 
 /* ═══════════════════════════════════

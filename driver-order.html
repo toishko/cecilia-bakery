@@ -152,7 +152,7 @@
         </div>
 
         <!-- Outstanding Balance -->
-        <div class="balance-banner" id="balance-banner-overview" onclick="goToUnpaidOrders()" style="cursor:pointer">
+        <div class="balance-banner" id="balance-banner-overview" onclick="showBalanceBreakdown()" role="button" tabindex="0" style="cursor:pointer">
           <div>
             <div class="balance-label" data-en="Outstanding Balance" data-es="Saldo Pendiente">Outstanding Balance</div>
           </div>
@@ -291,7 +291,7 @@
 
       <!-- MY ORDERS -->
       <div id="section-my-orders" class="dash-section" style="display:none">
-        <div class="balance-banner" id="balance-banner-orders" onclick="goToUnpaidOrders()" style="cursor:pointer">
+        <div class="balance-banner" id="balance-banner-orders" onclick="showBalanceBreakdown()" role="button" tabindex="0" style="cursor:pointer">
           <div>
             <div class="balance-label" data-en="Outstanding Balance" data-es="Saldo Pendiente">Outstanding Balance</div>
           </div>
@@ -612,6 +612,23 @@
   </div>
 
   <!-- ORDER DETAIL MODAL -->
+  <!-- MI CUENTA: what the balance is made of (opened from the balance banner; the order detail opens on top) -->
+  <div class="balance-modal-overlay" id="balance-modal-overlay">
+    <div class="balance-modal" role="dialog" aria-modal="true" aria-labelledby="balance-modal-title">
+      <div class="order-detail-header">
+        <button class="order-detail-back" id="balance-modal-close" aria-label="Close"><i data-lucide="arrow-left"></i></button>
+        <h3 class="order-detail-title" id="balance-modal-title" data-en="My account" data-es="Mi cuenta">My account</h3>
+      </div>
+      <div class="balance-modal-total" id="balance-modal-total"></div>
+      <div class="balance-modal-list-title" data-en="Open orders, oldest first" data-es="Pedidos abiertos, del más viejo al más nuevo">Open orders, oldest first</div>
+      <div class="balance-modal-list" id="balance-modal-list"></div>
+      <p class="balance-modal-note" id="balance-modal-note"></p>
+      <div class="balance-modal-actions">
+        <button type="button" class="account-orders-btn" onclick="accountToUnpaidOrders()" data-en="See unpaid orders" data-es="Ver pedidos sin pagar">See unpaid orders</button>
+      </div>
+    </div>
+  </div>
+
   <div class="order-detail-overlay" id="order-detail-overlay">
     <div class="order-detail-modal">
       <div class="order-detail-header">
@@ -624,8 +641,6 @@
       <div class="order-detail-notes" id="order-detail-notes" style="display:none"></div>
     </div>
   </div>
-
-  <!-- BALANCE BREAKDOWN MODAL REMOVED -->
 
   <!-- Push Notification Opt-In Banner -->
   <div id="push-opt-in" class="push-opt-in" style="display:none">

@@ -4638,6 +4638,34 @@ window.setPaymentStatus = async function(status) {
   await renderOrderSheet();
 };
 
+// "Partial" means some paid and some left (Driver balances plan, Phase 1): a Partial with everything paid is Paid,
+// a Partial with nothing paid is Not paid, so the driver's app never shows "Parcial" with $0 left or $0 paid.
+// Works in cents; `total` is the total being saved. Returns the status it moved to, or null.
+function settlePartialPayment(total) {
+  if (!detailOrder || detailOrder.payment_status !== 'partial') return null;
+  const totalC = Math.round((parseFloat(total) || 0) * 100);
+  const paidC = Math.round((parseFloat(detailOrder.payment_amount) || 0) * 100);
+  if (paidC <= 0) {
+    detailOrder.payment_status = 'not_paid';
+    detailOrder.payment_amount = 0;
+    return 'not_paid';
+  }
+  if (totalC > 0 && paidC >= totalC) {
+    detailOrder.payment_status = 'paid';
+    detailOrder.payment_amount = totalC / 100;
+    return 'paid';
+  }
+  return null;
+}
+function settledText(to) {
+  if (to === 'paid') return lang === 'es' ? 'Todo pagado: marcado como Pagado' : 'Fully paid: marked Paid';
+  if (to === 'not_paid') return lang === 'es' ? 'Nada pagado: marcado como Sin Pagar' : 'Nothing paid: marked Not Paid';
+  return '';
+}
+function toastSettled(to) {
+  if (to) showToast(settledText(to), to === 'paid' ? 'success' : 'warning');
+}
+
 window.handlePartialAmount = async function(input) {
   if (!detailOrder) return;
   let amount = parseFloat(input.value) || 0;
@@ -4649,6 +4677,7 @@ window.handlePartialAmount = async function(input) {
     input.value = amount;
   }
   detailOrder.payment_amount = amount;
+  toastSettled(settlePartialPayment(total));
   await renderOrderSheet();
 };
 
@@ -4695,6 +4724,9 @@ window.saveOrderChanges = async function() {
       return sum + eqty * parseFloat(it.price_at_order || 0);
     }, 0);
 
+    // A Partial that is all paid or not paid at all is saved as Paid / Not paid
+    const settled = settlePartialPayment(grandTotal);
+
     // Save order payment + total
     await sb.from('driver_orders').update({
       payment_status: detailOrder.payment_status,
@@ -4702,7 +4734,7 @@ window.saveOrderChanges = async function() {
       total_amount: grandTotal
     }).eq('id', detailOrder.id);
 
-    showToast(lang === 'es' ? 'Cambios guardados' : 'Changes saved', 'success');
+    showToast((lang === 'es' ? 'Cambios guardados' : 'Changes saved') + (settled ? ' · ' + settledText(settled) : ''), 'success');
 
     // Re-render the sheet with updated data
     detailOrder.total_amount = grandTotal;
@@ -4793,6 +4825,10 @@ window.savePaymentOnly = async function() {
   if (!detailOrder) return;
 
   try {
+    // A Partial that is all paid or not paid at all is saved as Paid / Not paid (Paid then also marks it picked up,
+    // as the Paid button does)
+    const settled = settlePartialPayment(detailOrder.total_amount);
+
     const updateData = {
       payment_status: detailOrder.payment_status,
       payment_amount: detailOrder.payment_amount
@@ -4810,7 +4846,7 @@ window.savePaymentOnly = async function() {
 
     await sb.from('driver_orders').update(updateData).eq('id', detailOrder.id);
 
-    showToast(lang === 'es' ? 'Pago actualizado' : 'Payment updated', 'success');
+    showToast((lang === 'es' ? 'Pago actualizado' : 'Payment updated') + (settled ? ' · ' + settledText(settled) : ''), 'success');
 
     // Re-render the sheet to reflect updated payment state
     await renderOrderSheet();

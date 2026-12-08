@@ -718,6 +718,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('balance-modal-overlay')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeBalanceBreakdown();
   });
+  document.querySelectorAll('.balance-banner[role="button"]').forEach(b => b.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showBalanceBreakdown(); }
+  }));
   const notifToggle = document.getElementById('notification-toggle');
   if (notifToggle) {
     notifToggle.checked = notificationsEnabled;
@@ -2213,29 +2216,73 @@ function formatTime(timeStr) {
   return `${h}:${String(m).padStart(2, '0')} ${period}`;
 }
 
+// ── WHAT AN ORDER COSTS, WHAT'S PAID, WHAT'S LEFT (in cents, so the banner and every line add up) ──
+// One rule for the banner, the cards, the order detail and "Mi cuenta": not paid → nothing paid;
+// partial → the amount the bakery typed (never below 0, never above the total); paid → all of it.
+function orderMoney(o) {
+  const totalC = Math.round((parseFloat(o.total_amount) || 0) * 100);
+  let paidC = 0;
+  if (o.payment_status === 'paid') paidC = totalC;
+  else if (o.payment_status === 'partial') paidC = Math.max(0, Math.round((parseFloat(o.payment_amount) || 0) * 100));
+  paidC = Math.min(paidC, Math.max(0, totalC));
+  const leftC = o.payment_status === 'paid' ? 0 : Math.max(0, totalC - paidC);
+  return { totalC, paidC, leftC };
+}
+const money = c => '$' + (c / 100).toFixed(2);
+// The tag the driver sees follows the money, not only the saved word: a Partial with nothing paid yet is
+// "No Pagado", a Partial with nothing left is "Pagado" (the admin now saves those right; older ones exist)
+function shownPayStatus(o) {
+  if (o.payment_status !== 'partial') return o.payment_status === 'paid' ? 'paid' : 'not_paid';
+  const m = orderMoney(o);
+  if (m.paidC <= 0) return 'not_paid';
+  if (m.leftC <= 0) return 'paid';
+  return 'partial';
+}
+
+// "Pagado $500.00 · Falta $500.00" with a small bar, for a partial order (or a batch with one in it)
+function paidLeftHtml(totalC, paidC, leftC) {
+  const pct = totalC > 0 ? Math.max(0, Math.min(100, Math.round(paidC / totalC * 100))) : 0;
+  return `<div class="paid-left">
+      <div class="paid-left-bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
+      <div class="paid-left-text"><span>${lang === 'es' ? 'Pagado' : 'Paid'} <b>${money(paidC)}</b></span><span class="paid-left-left">${lang === 'es' ? 'Falta' : 'Left'} <b>${money(leftC)}</b></span></div>
+    </div>`;
+}
+
 // ── LOAD DRIVER BALANCE ──
+// Read a few times before giving up (incidents check 1); a failed read keeps the last good banner and list.
+let balanceReadAt = null;      // when the open orders were last read
+let balanceReadFailed = false; // the last read failed
 async function loadDriverBalance() {
-  if (!sb || !currentDriver) return;
+  if (!sb || !currentDriver) return false;
+  let data = null, error = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, attempt * 1000));
+    try {
+      ({ data, error } = await sb
+        .from('driver_orders')
+        .select('id, order_number, total_amount, payment_status, payment_amount, business_name, pickup_date, created_at')
+        .eq('driver_id', currentDriver.id)
+        .neq('status', 'archived')
+        .in('payment_status', ['not_paid', 'partial']));
+    } catch (e) { error = e; data = null; }
+    if (!error && Array.isArray(data)) break;
+  }
+  if (error || !Array.isArray(data)) {
+    console.error('Balance load error:', error);
+    balanceReadFailed = true;
+    if (isAccountOpen()) renderAccount();
+    return false;
+  }
   try {
-    const { data, error } = await sb
-      .from('driver_orders')
-      .select('id, total_amount, payment_status, payment_amount, business_name, pickup_date, created_at')
-      .eq('driver_id', currentDriver.id)
-      .neq('status', 'archived')
-      .in('payment_status', ['not_paid', 'partial']);
-
-    if (error) { console.error('Balance load error:', error); return; }
-
-    balanceOrders = data || [];
-    let total = 0;
-    balanceOrders.forEach(o => {
-      if (o.payment_status === 'not_paid') total += (o.total_amount || 0);
-      else if (o.payment_status === 'partial') total += Math.max(0, (o.total_amount || 0) - (o.payment_amount || 0));
-    });
+    balanceOrders = data;
+    balanceReadAt = new Date();
+    balanceReadFailed = false;
+    let totalC = 0;
+    balanceOrders.forEach(o => { totalC += orderMoney(o).leftC; });
 
     // Update both banners
-    const fmt = '$' + total.toFixed(2);
-    const colorClass = total === 0 ? 'green' : total >= 100 ? 'red' : 'yellow';
+    const fmt = money(totalC);
+    const colorClass = totalC === 0 ? 'green' : totalC >= 10000 ? 'red' : 'yellow';
 
     const el1 = document.getElementById('balance-amount');
     const el2 = document.getElementById('balance-amount-orders');
@@ -2244,8 +2291,128 @@ async function loadDriverBalance() {
       el.textContent = fmt;
       el.className = 'balance-amount ' + colorClass;
     });
+    if (isAccountOpen()) renderAccount();
   } catch (e) { console.error('Balance error:', e); }
+  return true;
 }
+
+// ── "MI CUENTA": what the balance is made of ──
+// Every open order (not paid or partial), oldest first: number, date, total, paid, left. The lines add up to the
+// banner because both come from orderMoney() over the same read. Tapping a line opens that order on top.
+function isAccountOpen() {
+  return !!document.getElementById('balance-modal-overlay')?.classList.contains('open');
+}
+
+function accountSortKey(o) {
+  return (o.pickup_date || (o.created_at || '').slice(0, 10)) + ' ' + (o.created_at || '');
+}
+
+function renderAccount() {
+  const totalEl = document.getElementById('balance-modal-total');
+  const listEl = document.getElementById('balance-modal-list');
+  const noteEl = document.getElementById('balance-modal-note');
+  if (!totalEl || !listEl) return;
+
+  if (!balanceReadAt) {
+    // Never read: say so, never a made-up zero (incidents checks 1 and 3)
+    totalEl.innerHTML = '';
+    listEl.innerHTML = balanceReadFailed
+      ? `<div class="balance-empty">${lang === 'es' ? 'No se pudo leer tu cuenta.' : "Couldn't read your account."}
+           <button class="account-retry" onclick="refreshAccount()">${lang === 'es' ? 'Intentar de nuevo' : 'Try again'}</button></div>`
+      : `<div class="balance-empty">${lang === 'es' ? 'Cargando…' : 'Loading…'}</div>`;
+    if (noteEl) noteEl.textContent = '';
+    return;
+  }
+
+  const rows = balanceOrders.map(o => ({ o, m: orderMoney(o) }))
+    .filter(r => r.m.leftC > 0)
+    .sort((a, b) => accountSortKey(a.o).localeCompare(accountSortKey(b.o)));
+  let totalC = 0, paidC = 0, leftC = 0;
+  rows.forEach(r => { totalC += r.m.totalC; paidC += r.m.paidC; leftC += r.m.leftC; });
+
+  const colorClass = leftC === 0 ? 'green' : leftC >= 10000 ? 'red' : 'yellow';
+  const countTxt = lang === 'es'
+    ? `${rows.length} ${rows.length === 1 ? 'pedido abierto' : 'pedidos abiertos'}`
+    : `${rows.length} open ${rows.length === 1 ? 'order' : 'orders'}`;
+  totalEl.innerHTML = `
+    <div class="account-total-label">${lang === 'es' ? 'Saldo pendiente' : 'Outstanding balance'}</div>
+    <div class="balance-amount account-total-amount ${colorClass}">${money(leftC)}</div>
+    ${rows.length ? `<div class="account-total-sum">${countTxt} · ${lang === 'es' ? 'Total' : 'Total'} ${money(totalC)} · ${lang === 'es' ? 'Pagado' : 'Paid'} ${money(paidC)}</div>` : ''}`;
+
+  if (rows.length === 0) {
+    listEl.innerHTML = `<div class="balance-empty">${lang === 'es' ? 'No debes nada. ¡Todo pagado!' : "You don't owe anything. All paid!"}</div>`;
+  } else {
+    listEl.innerHTML = rows.map(({ o, m }) => {
+      const dateVal = o.pickup_date || (o.created_at ? o.created_at.split('T')[0] : '');
+      const dateStr = dateVal ? formatDate(new Date(dateVal + 'T00:00:00')) : '';
+      const biz = _esc(getDriverDisplayName(o, lang));
+      const partial = shownPayStatus(o) === 'partial';
+      const tag = partial
+        ? `<span class="oca-pill partial">${lang === 'es' ? 'Parcial' : 'Partial'}</span>`
+        : `<span class="oca-pill unpaid">${lang === 'es' ? 'No Pagado' : 'Not Paid'}</span>`;
+      return `
+        <button type="button" class="balance-item" onclick="showOrderDetail('${o.id}')">
+          <span class="balance-item-info">
+            <span class="balance-item-biz">#${_esc(String(shortOrderId(o)))} · ${dateStr}</span>
+            <span class="balance-item-date">${biz}</span>
+            <span class="balance-item-detail">${lang === 'es' ? 'Total' : 'Total'} ${money(m.totalC)} · ${lang === 'es' ? 'Pagado' : 'Paid'} ${money(m.paidC)}</span>
+            ${partial ? `<span class="paid-left-bar" aria-hidden="true"><span style="width:${Math.round(m.paidC / m.totalC * 100)}%"></span></span>` : ''}
+          </span>
+          <span class="balance-item-right">
+            <span class="balance-item-remaining">${money(m.leftC)}</span>
+            <span class="balance-item-left-label">${lang === 'es' ? 'falta' : 'left'}</span>
+            ${tag}
+          </span>
+        </button>`;
+    }).join('');
+  }
+
+  if (noteEl) {
+    const t = balanceReadAt.toLocaleTimeString(lang === 'es' ? 'es-US' : 'en-US', { hour: 'numeric', minute: '2-digit' });
+    noteEl.textContent = balanceReadFailed
+      ? (lang === 'es' ? `No se pudo actualizar; mostrando lo leído a las ${t}.` : `Couldn't refresh; showing what was read at ${t}.`)
+      : (lang === 'es' ? 'Los pagos los anota la panadería. Si algo no cuadra, habla con la oficina.' : 'The bakery records your payments. If something looks wrong, talk to the office.');
+    noteEl.classList.toggle('warn', balanceReadFailed);
+  }
+  lucide.createIcons();
+}
+
+window.refreshAccount = async function () {
+  renderAccount();
+  await loadDriverBalance();
+};
+
+window.showBalanceBreakdown = function () {
+  if (window._swipeDismissCooldown) return;
+  const overlay = document.getElementById('balance-modal-overlay');
+  if (!overlay) { goToUnpaidOrders(); return; }
+  renderAccount(); // what's already read shows at once
+  overlay.classList.add('open');
+  if (document.body.style.position !== 'fixed') {
+    document.body.dataset.scrollY = window.scrollY;
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${window.scrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+  }
+  loadDriverBalance(); // and a fresh read follows, so it always matches the banner
+};
+
+function closeBalanceBreakdown() {
+  document.getElementById('balance-modal-overlay')?.classList.remove('open');
+  const scrollY = document.body.dataset.scrollY || '0';
+  document.body.style.position = '';
+  document.body.style.top = '';
+  document.body.style.left = '';
+  document.body.style.right = '';
+  window.scrollTo(0, parseInt(scrollY));
+}
+window.closeBalanceBreakdown = closeBalanceBreakdown;
+
+window.accountToUnpaidOrders = function () {
+  closeBalanceBreakdown();
+  goToUnpaidOrders();
+};
 
 // ── GROUP ORDERS BY BATCH ──
 function groupOrdersByBatch(orders) {
@@ -2415,9 +2582,10 @@ function renderSingleOcaCard(primary, isChild = false) {
   const dateInfo = smartDateLabel(primary);
   const timeInfo = smartTimeLabel(primary);
 
+  const shown = shownPayStatus(primary);
   let payClass = 'unpaid', payText = lang === 'es' ? 'No Pagado' : 'Not Paid';
-  if (primary.payment_status === 'paid') { payClass = 'paid'; payText = lang === 'es' ? 'Pagado' : 'Paid'; }
-  else if (primary.payment_status === 'partial') { payClass = 'partial'; payText = lang === 'es' ? 'Parcial' : 'Partial'; }
+  if (shown === 'paid') { payClass = 'paid'; payText = lang === 'es' ? 'Pagado' : 'Paid'; }
+  else if (shown === 'partial') { payClass = 'partial'; payText = lang === 'es' ? 'Parcial' : 'Partial'; }
 
   const s = primary.status;
   let statusBadge = '';
@@ -2452,6 +2620,11 @@ function renderSingleOcaCard(primary, isChild = false) {
   }
 
   const refHtml = primary.driver_ref ? `<div class="oca-ref">#${_esc(primary.driver_ref)}</div>` : '';
+  let paidHtml = '';
+  if (shown === 'partial') {
+    const m = orderMoney(primary);
+    paidHtml = paidLeftHtml(m.totalC, m.paidC, m.leftC);
+  }
 
   return `
     <div class="oca-card ${isChild ? 'oca-child' : ''}" onclick="showOrderDetail('${primary.id}')">
@@ -2461,6 +2634,7 @@ function renderSingleOcaCard(primary, isChild = false) {
         <div class="oca-name">${bizDisplay}</div>
         <div class="oca-time">${orderNum} · ${dateInfo.value}</div>
         <div class="oca-badges">${statusBadge}</div>
+        ${paidHtml}
       </div>
       <div class="oca-right">
         <div class="oca-price">${totalStr}</div>
@@ -2530,12 +2704,10 @@ function renderOrderCard(batch) {
   const dateInfo = smartDateLabel(primary);
   const timeInfo = smartTimeLabel(primary);
 
-  // Payment badge — use worst status in batch
-  let payStatus = 'paid';
-  batch.forEach(o => {
-    if (o.payment_status !== 'paid' && o.payment_status !== 'partial') payStatus = 'not_paid';
-    if (o.payment_status === 'partial' && payStatus === 'paid') payStatus = 'partial';
-  });
+  // Payment badge from the batch's money: all paid → Pagado, nothing paid → No Pagado, else Parcial
+  let bPaidC = 0, bLeftC = 0;
+  batch.forEach(o => { const m = orderMoney(o); bPaidC += m.paidC; bLeftC += m.leftC; });
+  const payStatus = bLeftC === 0 && batch.every(o => shownPayStatus(o) === 'paid') ? 'paid' : bPaidC > 0 ? 'partial' : 'not_paid';
   let payClass = 'unpaid', payText = lang === 'es' ? 'No Pagado' : 'Not Paid';
   if (payStatus === 'paid') { payClass = 'paid'; payText = lang === 'es' ? 'Pagado' : 'Paid'; }
   else if (payStatus === 'partial') { payClass = 'partial'; payText = lang === 'es' ? 'Parcial' : 'Partial'; }
@@ -2590,6 +2762,14 @@ function renderOrderCard(batch) {
     }
   }
 
+  // Paid and left for the whole batch when any order in it is partial
+  let batchPaidHtml = '';
+  if (payStatus === 'partial') {
+    let tC = 0, pC = 0, lC = 0;
+    batch.forEach(o => { const m = orderMoney(o); tC += m.totalC; pC += m.paidC; lC += m.leftC; });
+    batchPaidHtml = paidLeftHtml(tC, pC, lC);
+  }
+
   return `
     <div class="oca-batch-wrapper">
       <div class="oca-card batch-header" onclick="toggleBatch(this)">
@@ -2598,6 +2778,7 @@ function renderOrderCard(batch) {
           <div class="oca-name">${bizDisplay}</div>
           <div class="oca-time">${batchLabel} · ${dateInfo.value}</div>
           <div class="oca-badges">${statusBadge}</div>
+          ${batchPaidHtml}
         </div>
         <div class="oca-right">
           <div class="oca-price">${totalStr}</div>
@@ -2645,11 +2826,13 @@ window.showOrderDetail = async function (orderIdStr) {
     renderOrderInDetail(_batchIdx);
 
     overlay.classList.add('open');
-    document.body.dataset.scrollY = window.scrollY;
-    document.body.style.position = 'fixed';
-    document.body.style.top = `-${window.scrollY}px`;
-    document.body.style.left = '0';
-    document.body.style.right = '0';
+    if (document.body.style.position !== 'fixed') { // "Mi cuenta" may already hold the page still
+      document.body.dataset.scrollY = window.scrollY;
+      document.body.style.position = 'fixed';
+      document.body.style.top = `-${window.scrollY}px`;
+      document.body.style.left = '0';
+      document.body.style.right = '0';
+    }
   } catch (e) { console.error('Order detail error:', e); }
 };
 
@@ -2679,9 +2862,10 @@ function renderOrderInDetail(idx) {
 
   // Badge
   let badgeHtml = '';
-  if (order.payment_status === 'paid') {
+  const shownStatus = shownPayStatus(order);
+  if (shownStatus === 'paid') {
     badgeHtml = `<span class="pay-badge paid">${lang === 'es' ? 'Pagado' : 'Paid'}</span>`;
-  } else if (order.payment_status === 'partial') {
+  } else if (shownStatus === 'partial') {
     badgeHtml = `<span class="pay-badge partial">${lang === 'es' ? 'Parcial' : 'Partial'}</span>`;
   } else {
     badgeHtml = `<span class="pay-badge not-paid">${lang === 'es' ? 'No Pagado' : 'Not Paid'}</span>`;
@@ -2744,7 +2928,9 @@ function renderOrderInDetail(idx) {
     items.forEach(item => {
       const label = productLabel(item.product_key, item.product_label);
       const origQty = item.quantity;
-      const adminQty = item.admin_qty;
+      // The bakery's change at pickup is saved as adjusted_quantity (the admin writes it, and the order's
+      // total_amount counts it); `admin_qty` was never a column, so the driver saw the first quantity.
+      const adminQty = item.adjusted_quantity ?? item.admin_qty ?? null;
       const effectiveQty = adminQty ?? origQty;
       const price = parseFloat(item.price_at_order || 0);
       const hasPrice = price > 0;
@@ -2790,9 +2976,36 @@ function renderOrderInDetail(idx) {
           <span>Total</span>
           <span>$${grandTotal.toFixed(2)}</span>
         </div>`;
+      // A credit the bakery took off the order (a return) changes what he owes but not the items:
+      // show it, so the lines add up to the total his balance uses.
+      const itemsC = Math.round(grandTotal * 100);
+      const owedC = orderMoney(order).totalC;
+      if (itemsC !== owedC) {
+        const diffC = owedC - itemsC;
+        itemsHtml += `
+        <div class="order-detail-money-row">
+          <span>${lang === 'es' ? 'Ajuste de la panadería' : 'Bakery adjustment'}</span>
+          <span>${diffC < 0 ? '−' : '+'}${money(Math.abs(diffC))}</span>
+        </div>
+        <div class="order-detail-total">
+          <span>${lang === 'es' ? 'Total a pagar' : 'Total due'}</span>
+          <span>${money(owedC)}</span>
+        </div>`;
+      }
     }
 
     document.getElementById('order-detail-items').innerHTML = itemsHtml;
+  }
+
+  // Paid and left on a partial order, under the total
+  if (shownPayStatus(order) === 'partial') {
+    const m = orderMoney(order);
+    document.getElementById('order-detail-items').insertAdjacentHTML('beforeend', `
+      <div class="order-detail-paid">
+        <div class="order-detail-money-row paid"><span>${lang === 'es' ? 'Pagado' : 'Paid'}</span><span>${money(m.paidC)}</span></div>
+        <div class="order-detail-money-row left"><span>${lang === 'es' ? 'Falta' : 'Left'}</span><span>${money(m.leftC)}</span></div>
+        <div class="paid-left-bar" aria-hidden="true"><span style="width:${m.totalC > 0 ? Math.round(m.paidC / m.totalC * 100) : 0}%"></span></div>
+      </div>`);
   }
 
   // Notes
@@ -2827,6 +3040,7 @@ function renderOrderInDetail(idx) {
 
 function closeOrderDetail() {
   document.getElementById('order-detail-overlay').classList.remove('open');
+  if (isAccountOpen()) return; // back to "Mi cuenta", which still holds the page
   const scrollY = document.body.dataset.scrollY || '0';
   document.body.style.position = '';
   document.body.style.top = '';
